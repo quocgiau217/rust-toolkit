@@ -1,0 +1,18 @@
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# Tool output / sample data generated at runtime
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.huf
+/tmp-out/
+/sample-out/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

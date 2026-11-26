@@ -1,0 +1,25 @@
+# filemap — rust-toolkit
+
+Navigation index. One line per directory / significant file. Update when you add or move files.
+
+- `Cargo.toml` — workspace manifest; members + `[workspace.dependencies]`.
+- `CLAUDE.md` — agent quickstart: build/test/run/lint, conventions.
+- `README.md` — human usage for each tool.
+- `docs/SPEC.md` — goals, stack, architecture, data model, DoD.
+- `docs/PLAN.md` — task breakdown + status checklist.
+- `filemap.md` — this file.
+
+- `crates/common/` — shared lib crate (byte formatting, file discovery, Result alias).
+  - `crates/common/src/lib.rs` — public helpers; unit tests inline.
+- `crates/minigrep/` — recursive regex search CLI.
+  - `crates/minigrep/src/main.rs` — clap args + search driver.
+- `crates/squeeze/` — Huffman compress/decompress CLI.
+  - `crates/squeeze/src/main.rs` — clap subcommands (compress/decompress).
+  - `crates/squeeze/src/huffman.rs` — codec: tree build, encode/decode, bit I/O, file format.
+- `crates/webserver/` — Axum + SQLite REST API.
+  - `crates/webserver/src/main.rs` — router, DB pool, handlers for /tasks.
+- `crates/loganalyzer/` — streaming log stats CLI.
+  - `crates/loganalyzer/src/main.rs` — clap args + stats driver.
+  - `crates/loganalyzer/src/parser.rs` — access-log line parser (regex).
+- `crates/imgcli/` — batch image processing CLI.
+  - `crates/imgcli/src/main.rs` — clap pipeline + rayon batch driver.

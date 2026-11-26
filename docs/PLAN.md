@@ -1,0 +1,40 @@
+# PLAN — rust-toolkit
+
+Ordered tasks. Task 1 (scaffold) runs alone; tasks 2–6 run in parallel after it.
+Tier legend: light/medium/careful/heavy/fable (see savvy-flow). Verify = how the orchestrator checks it.
+
+## Task 1 — Scaffold (tier: medium) — deps: none
+Create the workspace and a compiling skeleton for every crate.
+- Root `Cargo.toml` with `[workspace]` members: `crates/common`, `crates/minigrep`, `crates/squeeze`, `crates/webserver`, `crates/loganalyzer`, `crates/imgcli`, and a shared `[workspace.dependencies]` table (versions from SPEC).
+- `crates/common`: real minimal helpers — `human_bytes(u64) -> String`, `discover_files(paths, recursive, include_hidden) -> impl Iterator/Vec<PathBuf>` over `walkdir`, and `pub type Result<T> = anyhow::Result<T>`. Include a unit test for `human_bytes`.
+- Each bin crate: `main.rs` that parses `--help` via clap and prints a "not yet implemented" message for real subcommands, depending on `common` where useful. Must compile and `--help` must work.
+- `README.md` run instructions (fill real usage as tools land), keep `filemap.md` current.
+- Verify: `cargo build` whole workspace OK; `cargo test -p common` passes; `cargo run -p <each> -- --help` works.
+
+## Task 2 — minigrep (tier: medium) — deps: 1
+Recursive regex search. clap flags: `-i/--ignore-case`, `-n/--line-number`, `--no-color`, `-c/--count`, `-l/--files-with-matches`, `-v/--invert-match`, `--hidden`; positional `<pattern> [paths...]` (default `.`). Walk via `common::discover_files`, skip binary files (NUL-byte sniff of first chunk), read line-by-line, colored highlight of the matched span with `owo-colors` (auto-off when not a TTY or `--no-color`). Print `path:line:` prefix. Unit test the core match/line-format logic.
+- Verify: searching the repo for a known token highlights it; `-c`, `-l`, `-i`, `-v` behave; `--help` works.
+
+## Task 3 — squeeze / Huffman (tier: careful) — deps: 1
+Self-written Huffman codec, pure Rust (only clap + anyhow). Subcommands `compress <in> [-o out]` and `decompress <in> [-o out]`. File format: magic `HUF1`, original length u64 LE, canonical code lengths or 256×u32 frequency table, then bit-packed codes (document the exact layout in code). **Edge cases that MUST work:** empty input, single distinct byte, input where one symbol dominates, arbitrary binary input. Decompress must reproduce input byte-for-byte. Unit/integration tests: round-trip on empty, single-byte, repeated, and random data; assert decompressed == original.
+- Verify: compress then decompress a real file (e.g. one of the source files) → identical bytes (`cmp`/hash); ratio printed.
+
+## Task 4 — webserver (tier: medium) — deps: 1
+Axum 0.8 + `sqlx` SQLite (runtime queries, **not** the compile-time macros, so no live DB needed at build). Pool via `SqlitePoolOptions`, `create_if_missing`. On startup run `CREATE TABLE IF NOT EXISTS tasks (...)` per SPEC data model. Endpoints per SPEC with correct status codes and JSON bodies (`serde`). DB path from `DATABASE_URL`/arg, default `sqlite://tasks.db`. Graceful JSON error responses (no panics on bad input / missing id). Bind `127.0.0.1:3000`.
+- Verify: start server, `curl` POST→GET→PUT→DELETE lifecycle returns expected codes/bodies; missing id → 404. (Needs the C compiler; if unavailable, orchestrator notes it.)
+
+## Task 5 — loganalyzer (tier: medium) — deps: 1
+Single-pass streaming (`BufReader`, line iterator — never load whole file). Regex parser for Apache/Nginx common+combined access logs → IP, timestamp, method, path, status, bytes. Counters: total/parsed/unparsed, status class histogram, top-N IPs/paths/status (configurable `--top`, default 10), total+avg bytes, requests per hour bucket. Input: file args or stdin. Output: aligned table (default) or `--json`. Keep memory bounded (counters only). Unit test the line parser on sample log lines.
+- Verify: run on a generated sample access log; counts and top-N are correct; `--json` parses; large file stays streaming.
+
+## Task 6 — imgcli (tier: medium) — deps: 1
+`image = 0.25` + `rayon`. Flag pipeline applied in order: `--resize WxH` (or `--width`/`--height`, keep aspect if one given), `--crop x,y,w,h`, `--grayscale`, `--brightness N` (i32 delta). Input: file(s) or a directory (non-recursive by default, `--recursive` opt); `-o/--out <dir>` for outputs (preserve filenames; default alongside with suffix). Process batch in parallel with `rayon`. Report per-file ok/err and total time. Supported formats: png/jpg/jpeg/bmp/gif/webp (whatever `image` reads).
+- Verify: run on a couple of generated test images → outputs exist with expected dimensions/mode; errors on a bad file don't abort the batch.
+
+## Status
+- [ ] 1 scaffold
+- [ ] 2 minigrep
+- [ ] 3 squeeze
+- [ ] 4 webserver
+- [ ] 5 loganalyzer
+- [ ] 6 imgcli
