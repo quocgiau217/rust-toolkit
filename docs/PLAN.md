@@ -32,7 +32,7 @@ Single-pass streaming (`BufReader`, line iterator — never load whole file). Re
 - Verify: run on a couple of generated test images → outputs exist with expected dimensions/mode; errors on a bad file don't abort the batch.
 
 ## Status
-- [ ] 1 scaffold
+- [x] 1 scaffold
 - [ ] 2 minigrep
 - [ ] 3 squeeze
 - [ ] 4 webserver

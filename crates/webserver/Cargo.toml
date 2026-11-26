@@ -1,0 +1,9 @@
+[package]
+name = "webserver"
+version = "0.1.0"
+edition.workspace = true
+
+# TODO(task4): add axum + tokio + sqlx (need a C compiler for bundled SQLite).
+[dependencies]
+clap = { workspace = true }
+anyhow = { workspace = true }

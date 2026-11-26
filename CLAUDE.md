@@ -11,9 +11,10 @@ See `docs/SPEC.md` (what/why), `docs/PLAN.md` (tasks), `filemap.md` (navigation)
 - Format:      `cargo fmt`
 
 ## Toolchain (this machine)
-- Host: `x86_64-pc-windows-gnu`. Invoke via full path if not on PATH:
+- Host: `x86_64-pc-windows-gnu`. Invoke cargo via full path if not on PATH:
   `"$USERPROFILE/.cargo/bin/cargo"`.
-- `webserver` needs a C compiler (mingw `gcc` on PATH) for bundled SQLite; the other four are pure Rust.
+- Building ANY crate needs a mingw-w64 toolchain on PATH (`as.exe`, `dlltool.exe`, `ld.exe`): `clap`/`walkdir` pull `windows-sys`, which on this target builds import libs via GNU binutils. `webserver` additionally needs `gcc.exe` (same mingw) for bundled SQLite.
+- Put the mingw `bin` dir on PATH before cargo, e.g. `export PATH="/c/path/to/mingw64/bin:$PATH"`.
 
 ## Conventions
 - Edition 2021. Each bin crate: clap (derive) for args, `anyhow` for errors in `main`, `thiserror` for library error types.

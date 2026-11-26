@@ -1,0 +1,9 @@
+[package]
+name = "loganalyzer"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+common = { path = "../common" }
+clap = { workspace = true }
+anyhow = { workspace = true }
