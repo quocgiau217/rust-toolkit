@@ -16,6 +16,10 @@ Mỗi công cụ là một binary crate riêng, dùng chung crate `common`.
 cargo run --release -p webserver
 ```
 Rồi mở http://127.0.0.1:3000. Có 5 tab: Tìm kiếm, Nén file, Phân tích log, Xử lý ảnh, Công việc.
+Cổng 3000 đang bận thì server báo rõ và gợi ý lệnh; chọn cổng khác bằng biến `PORT`:
+```powershell
+$env:PORT="3001"; cargo run --release -p webserver
+```
 Nên dùng `--release`: các phần xử lý nặng (regex, Huffman, resize ảnh) nhanh hơn bản debug khoảng 10 lần.
 
 ## Demo CLI

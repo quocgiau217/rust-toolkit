@@ -63,12 +63,55 @@ async fn main() -> anyhow::Result<()> {
     let pool = make_pool(&database_url).await?;
     tasks::init_db(&pool).await?;
 
-    let addr = "127.0.0.1:3000";
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("webserver listening on http://{addr} (db: {database_url})");
+    let port = match port_from_env(std::env::var("PORT").ok()) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
+    let listener = match bind(port).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    println!("webserver listening on http://127.0.0.1:{port} (db: {database_url})");
 
     axum::serve(listener, app(AppState { pool })).await?;
     Ok(())
+}
+
+/// Port from the `PORT` env var; 3000 when unset or empty.
+fn port_from_env(value: Option<String>) -> anyhow::Result<u16> {
+    let Some(raw) = value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+    else {
+        return Ok(3000);
+    };
+    match raw.parse::<u16>() {
+        Ok(p) if p > 0 => Ok(p),
+        _ => anyhow::bail!(
+            "PORT không hợp lệ: \"{raw}\". Dùng một số từ 1 đến 65535, ví dụ PORT=3001."
+        ),
+    }
+}
+
+/// Bind on 127.0.0.1, turning "address in use" into an actionable message.
+async fn bind(port: u16) -> anyhow::Result<tokio::net::TcpListener> {
+    match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(l) => Ok(l),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => anyhow::bail!(
+            "Cổng {port} đang được một chương trình khác dùng (có thể là một webserver khác vẫn đang chạy).\n\
+             Tắt chương trình đó, hoặc chạy trên cổng khác:\n\
+             \x20 PowerShell: $env:PORT=\"{next}\"; cargo run --release -p webserver\n\
+             \x20 Git Bash:   PORT={next} cargo run --release -p webserver",
+            next = port.checked_add(1).unwrap_or(3001)
+        ),
+        Err(e) => anyhow::bail!("Không mở được cổng {port}: {e}"),
+    }
 }
 
 /// Helpers shared by the module test suites.
@@ -93,5 +136,42 @@ mod test_support {
         app(AppState {
             pool: mem_pool().await,
         })
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn port_defaults_to_3000() {
+        assert_eq!(port_from_env(None).unwrap(), 3000);
+        assert_eq!(port_from_env(Some("  ".into())).unwrap(), 3000);
+    }
+
+    #[test]
+    fn port_parses_valid_values() {
+        assert_eq!(port_from_env(Some("3001".into())).unwrap(), 3001);
+        assert_eq!(port_from_env(Some(" 8080 ".into())).unwrap(), 8080);
+    }
+
+    #[test]
+    fn port_rejects_invalid_values() {
+        for bad in ["0", "65536", "abc", "-1"] {
+            let err = port_from_env(Some(bad.into())).unwrap_err().to_string();
+            assert!(err.contains("PORT không hợp lệ"), "{bad}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn busy_port_gives_actionable_message() {
+        // Hold a random free port, then try to bind it again.
+        let holder = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = holder.local_addr().unwrap().port();
+        let err = bind(port).await.unwrap_err().to_string();
+        assert!(err.contains(&format!("Cổng {port} đang được")), "{err}");
+        assert!(err.contains(&format!("PORT={}", port + 1)), "{err}");
     }
 }
