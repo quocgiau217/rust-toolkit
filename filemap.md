@@ -7,6 +7,8 @@ Navigation index. One line per directory / significant file. Update when you add
 - `README.md` — human usage for each tool.
 - `docs/SPEC.md` — goals, stack, architecture, data model, DoD.
 - `docs/PLAN.md` — task breakdown + status checklist.
+- `docs/SPEC-dashboard.md` — phase 2: library APIs, HTTP API contract, UI design spec.
+- `scripts/demo.ps1` — runs all five tools on generated sample data (`demo-data/`, gitignored). Saved as UTF-8 with BOM (PowerShell 5.1).
 - `filemap.md` — this file.
 
 - `crates/common/` — shared lib crate (byte formatting, file discovery, Result alias).

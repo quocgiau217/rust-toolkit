@@ -41,6 +41,22 @@ Single-pass streaming (`BufReader`, line iterator — never load whole file). Re
 
 MVP done 2026-11-26: workspace builds, 54 tests pass, clippy `-D warnings` clean, each tool smoke-tested.
 
+## Phase 2 — web dashboard (see docs/SPEC-dashboard.md)
+
+## Task 7 — Tool crates to lib + bin (tier: medium) — deps: 6
+Move logic of minigrep, squeeze, loganalyzer, imgcli into `src/lib.rs` with the exact APIs in SPEC-dashboard "Library APIs"; `main.rs` becomes a thin CLI. CLI behavior identical. Verify: all existing tests pass (moved as needed), clippy clean, CLI smoke unchanged.
+
+## Task 8 — webserver HTTP API + embedded UI (tier: careful) — deps: 7
+Endpoints per SPEC-dashboard "HTTP API"; split webserver into modules (tasks, api, ui). Verify: router tests via `oneshot` per endpoint incl. error cases; curl smoke; existing /tasks tests still pass.
+
+## Task 9 — Dashboard frontend (tier: careful) — deps: none (API contract only)
+`crates/webserver/ui/{index.html,style.css,app.js}` per SPEC-dashboard "UI design". Verify: `node --check app.js`; orchestrator does the visual review after task 8.
+
+## Status (phase 2)
+- [ ] 7 libs
+- [ ] 8 api
+- [ ] 9 ui
+
 ## Follow-ups (not done)
 - imgcli: with `--out` + `--recursive`, same-named files from different subdirs overwrite each other; without `--out`, re-running reprocesses `*_out.*` files.
 - squeeze: reads the whole input into memory (two-pass Huffman); a streaming two-pass version would handle files larger than RAM.

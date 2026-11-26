@@ -1,5 +1,7 @@
 # SPEC — rust-toolkit
 
+> Phase 2 (web dashboard served by `webserver`) is specified in `docs/SPEC-dashboard.md`.
+
 A learning-oriented **Cargo workspace** bundling five performance-focused Rust tools.
 Each tool is an independent binary crate; they share one small `common` library crate.
 
