@@ -1,8 +1,9 @@
-//! minigrep — recursive regex text search across files.
+//! minigrep — recursive regex text search across files (thin CLI over the
+//! `minigrep` library).
 //!
-//! Walks the given paths with `common::discover_files`, skips binary files
-//! (NUL-byte sniff of the first chunk), and scans each file line-by-line with
-//! a `BufReader` (never loading the whole file at once). Matching lines are
+//! Walks the given paths with `common::discover_files`, then streams each file
+//! through [`minigrep::search_file`] (binary skip, line-by-line, never loading
+//! the whole file at once). Matching lines are
 //! printed as `path:line:line-text` with the path/line-number columns and the
 //! matched span highlighted via `owo-colors`. Color is disabled with
 //! `--no-color` or when stdout is not a terminal.
@@ -10,11 +11,11 @@
 //! Exit codes follow grep convention: `0` if any line was selected, `1` if
 //! none, and `2` on a usage error (e.g. invalid regex) or an I/O error.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, IsTerminal, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use minigrep::{build_regex, search_file};
 use owo_colors::OwoColorize;
 use regex::Regex;
 
@@ -74,10 +75,7 @@ fn main() {
 fn run(args: &Args) -> common::Result<i32> {
     // Build the regex, honoring case-insensitivity. An invalid pattern is a
     // usage error surfaced through `anyhow` in `main`.
-    let re = regex::RegexBuilder::new(&args.pattern)
-        .case_insensitive(args.ignore_case)
-        .build()
-        .map_err(|e| anyhow::anyhow!("invalid pattern `{}`: {e}", args.pattern))?;
+    let re = build_regex(&args.pattern, args.ignore_case)?;
 
     let colorize = !args.no_color && io::stdout().is_terminal();
     let show_line_number = !args.no_line_number; // default on; `-N` hides.
@@ -92,7 +90,7 @@ fn run(args: &Args) -> common::Result<i32> {
     let mut had_error = false;
 
     for file in &files {
-        match search_file(file, &re, args, show_line_number, colorize, &mut out) {
+        match print_file(file, &re, args, show_line_number, colorize, &mut out) {
             Ok(found) => any_match |= found,
             Err(e) => {
                 eprintln!("minigrep: {}: {e}", file.display());
@@ -113,7 +111,7 @@ fn run(args: &Args) -> common::Result<i32> {
 ///
 /// Returns whether at least one line was selected. Binary files (a NUL byte in
 /// the first ~8 KiB) are skipped and report `false`.
-fn search_file(
+fn print_file(
     path: &Path,
     re: &Regex,
     args: &Args,
@@ -121,67 +119,28 @@ fn search_file(
     colorize: bool,
     out: &mut impl Write,
 ) -> io::Result<bool> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::with_capacity(8192, file);
-
-    // Sniff the first buffered chunk for a NUL byte without consuming it.
-    if reader.fill_buf()?.contains(&0) {
-        return Ok(false);
-    }
-
     let path_str = path.display().to_string();
-    let mut count: u64 = 0;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut line_no: usize = 0;
+    // Count / files-with-matches modes suppress per-line output.
+    let per_line = !(args.count || args.files_with_matches);
+    let mut write_err: Option<io::Error> = None;
 
-    loop {
-        buf.clear();
-        let n = reader.read_until(b'\n', &mut buf)?;
-        if n == 0 {
-            break;
+    let result = search_file(path, re, args.invert_match, |line_no, line, spans| {
+        if !per_line || write_err.is_some() {
+            return;
         }
-        line_no += 1;
-
-        // Trim the trailing newline (and a CR for CRLF files).
-        let mut slice = &buf[..];
-        if slice.last() == Some(&b'\n') {
-            slice = &slice[..slice.len() - 1];
+        let rendered =
+            format_match_line(&path_str, line_no, line, spans, show_line_number, colorize);
+        if let Err(e) = writeln!(out, "{rendered}") {
+            write_err = Some(e);
         }
-        if slice.last() == Some(&b'\r') {
-            slice = &slice[..slice.len() - 1];
-        }
-        let line = String::from_utf8_lossy(slice);
-
-        let spans = find_spans(re, &line);
-        let matched = !spans.is_empty();
-        let selected = if args.invert_match { !matched } else { matched };
-        if !selected {
-            continue;
-        }
-        count += 1;
-
-        // Count / files-with-matches modes suppress per-line output.
-        if args.count || args.files_with_matches {
-            continue;
-        }
-
-        // Inverted lines are printed plain (nothing to highlight).
-        let highlight = if args.invert_match {
-            &[][..]
-        } else {
-            &spans[..]
-        };
-        let rendered = format_match_line(
-            &path_str,
-            line_no,
-            &line,
-            highlight,
-            show_line_number,
-            colorize,
-        );
-        writeln!(out, "{rendered}")?;
+    })?;
+    if let Some(e) = write_err {
+        return Err(e);
     }
 
+    let Some(count) = result else {
+        return Ok(false); // binary file skipped
+    };
     let found = count > 0;
 
     if args.files_with_matches {
@@ -193,11 +152,6 @@ fn search_file(
     }
 
     Ok(found)
-}
-
-/// Byte-offset spans of every non-overlapping match in `line`.
-fn find_spans(re: &Regex, line: &str) -> Vec<(usize, usize)> {
-    re.find_iter(line).map(|m| (m.start(), m.end())).collect()
 }
 
 /// Format one output line as `path:line:text`, optionally colored.
@@ -250,26 +204,10 @@ fn format_match_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use minigrep::find_spans;
 
     fn re(p: &str) -> Regex {
         Regex::new(p).unwrap()
-    }
-
-    #[test]
-    fn finds_single_span() {
-        let spans = find_spans(&re("fox"), "the quick fox");
-        assert_eq!(spans, vec![(10, 13)]);
-    }
-
-    #[test]
-    fn finds_multiple_spans() {
-        let spans = find_spans(&re("o"), "foo bar oo");
-        assert_eq!(spans, vec![(1, 2), (2, 3), (8, 9), (9, 10)]);
-    }
-
-    #[test]
-    fn no_match_yields_empty() {
-        assert!(find_spans(&re("zzz"), "the quick fox").is_empty());
     }
 
     #[test]
@@ -298,14 +236,5 @@ mod tests {
         assert!(s.contains("\x1b["), "expected ANSI color codes: {s:?}");
         assert!(s.contains("the quick "));
         assert!(s.contains("fox"));
-    }
-
-    #[test]
-    fn case_insensitive_builder_matches() {
-        let re = regex::RegexBuilder::new("fox")
-            .case_insensitive(true)
-            .build()
-            .unwrap();
-        assert_eq!(find_spans(&re, "The FOX ran"), vec![(4, 7)]);
     }
 }

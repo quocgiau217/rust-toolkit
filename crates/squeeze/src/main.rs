@@ -4,9 +4,7 @@
 //! - `compress <input> [-o <output>]`   (default output: `<input>.huf`)
 //! - `decompress <input> [-o <output>]` (default output: strip `.huf`, else `<input>.out`)
 //!
-//! The on-disk format is documented in [`huffman`].
-
-mod huffman;
+//! The on-disk format is documented in [`squeeze::huffman`].
 
 use std::ffi::OsString;
 use std::fs;
@@ -67,7 +65,7 @@ fn run_compress(input: &Path, out: Option<PathBuf>) -> common::Result<()> {
         fs::read(input).with_context(|| format!("reading input file {}", input.display()))?;
     let output = out.unwrap_or_else(|| default_compress_out(input));
 
-    let compressed = huffman::compress(&data);
+    let compressed = squeeze::compress(&data);
     fs::write(&output, &compressed)
         .with_context(|| format!("writing output file {}", output.display()))?;
 
@@ -96,7 +94,7 @@ fn run_decompress(input: &Path, out: Option<PathBuf>) -> common::Result<()> {
     let output = out.unwrap_or_else(|| default_decompress_out(input));
 
     let restored =
-        huffman::decompress(&data).with_context(|| format!("decompressing {}", input.display()))?;
+        squeeze::decompress(&data).with_context(|| format!("decompressing {}", input.display()))?;
     fs::write(&output, &restored)
         .with_context(|| format!("writing output file {}", output.display()))?;
 

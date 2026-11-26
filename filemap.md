@@ -14,15 +14,19 @@ Navigation index. One line per directory / significant file. Update when you add
 - `crates/common/` — shared lib crate (byte formatting, file discovery, Result alias).
   - `crates/common/src/lib.rs` — public helpers; unit tests inline.
 - `crates/minigrep/` — recursive regex search CLI.
-  - `crates/minigrep/src/main.rs` — clap args + search driver.
+  - `crates/minigrep/src/lib.rs` — search logic: `build_regex`, `find_spans`, streaming `search_file`, bounded `search` (+ unit tests).
+  - `crates/minigrep/src/main.rs` — clap args + streaming print driver, colored formatting.
 - `crates/squeeze/` — Huffman compress/decompress CLI.
+  - `crates/squeeze/src/lib.rs` — library root: `pub mod huffman` + re-exported `compress`/`decompress`.
   - `crates/squeeze/src/main.rs` — clap subcommands (compress/decompress).
   - `crates/squeeze/src/huffman.rs` — codec: tree build, encode/decode, bit I/O, file format (+ unit tests).
   - `crates/squeeze/tests/cli.rs` — integration tests that run the real binary (round-trips, bad input).
 - `crates/webserver/` — Axum + SQLite REST API.
   - `crates/webserver/src/main.rs` — router, DB pool, handlers for /tasks.
 - `crates/loganalyzer/` — streaming log stats CLI.
-  - `crates/loganalyzer/src/main.rs` — clap args + stats driver.
+  - `crates/loganalyzer/src/lib.rs` — `Analyzer` (feed/report), serde `Report` types, `render_text` (+ unit test).
+  - `crates/loganalyzer/src/main.rs` — clap args + file/stdin driver, text or JSON output.
   - `crates/loganalyzer/src/parser.rs` — access-log line parser (regex).
 - `crates/imgcli/` — batch image processing CLI.
-  - `crates/imgcli/src/main.rs` — clap pipeline + rayon batch driver.
+  - `crates/imgcli/src/lib.rs` — `Ops`/`ResizeSpec`, flag parsers, `apply` transform pipeline (+ unit tests).
+  - `crates/imgcli/src/main.rs` — clap args, file discovery, output paths, rayon batch driver.
