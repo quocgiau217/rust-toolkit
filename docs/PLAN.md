@@ -53,9 +53,16 @@ Endpoints per SPEC-dashboard "HTTP API"; split webserver into modules (tasks, ap
 `crates/webserver/ui/{index.html,style.css,app.js}` per SPEC-dashboard "UI design". Verify: `node --check app.js`; orchestrator does the visual review after task 8.
 
 ## Status (phase 2)
-- [ ] 7 libs
-- [ ] 8 api
-- [ ] 9 ui
+- [x] 7 libs
+- [x] 8 api
+- [x] 9 ui
+
+Phase 2 done 2026-11-26: 75 tests pass, clippy clean; all five panels exercised end-to-end in a real browser (light/dark, 375px).
+
+Phase 2 follow-ups (not done):
+- imgcli option errors reach the UI in CLI English wording (e.g. "--crop expects x,y,w,h"); map them to Vietnamese in the API layer.
+- Squeeze panel disables its buttons until a file is chosen; the design rule prefers enabled buttons that respond with an inline hint.
+- Chart columns aren't keyboard-focusable (the "Xem dạng bảng" table is the keyboard alternative).
 
 ## Follow-ups (not done)
 - imgcli: with `--out` + `--recursive`, same-named files from different subdirs overwrite each other; without `--out`, re-running reprocesses `*_out.*` files.

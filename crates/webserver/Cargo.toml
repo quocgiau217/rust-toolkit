@@ -4,7 +4,12 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-axum = { workspace = true }
+# Tool libraries exposed under /api/* by the dashboard.
+minigrep = { path = "../minigrep" }
+squeeze = { path = "../squeeze" }
+loganalyzer = { path = "../loganalyzer" }
+imgcli = { path = "../imgcli" }
+axum = { workspace = true, features = ["multipart"] }
 tokio = { workspace = true }
 # `sqlx/sqlite` pulls in the bundled libsqlite3-sys (needs a C compiler at build
 # time). We use the runtime query API (`sqlx::query`/`query_as`), NOT the
@@ -14,6 +19,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
+image = { workspace = true }
+rayon = { workspace = true }
+base64 = "0.22"
 
 [dev-dependencies]
 # `ServiceExt::oneshot` for driving the router in tests (already in the tree via axum).

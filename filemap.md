@@ -21,8 +21,12 @@ Navigation index. One line per directory / significant file. Update when you add
   - `crates/squeeze/src/main.rs` — clap subcommands (compress/decompress).
   - `crates/squeeze/src/huffman.rs` — codec: tree build, encode/decode, bit I/O, file format (+ unit tests).
   - `crates/squeeze/tests/cli.rs` — integration tests that run the real binary (round-trips, bad input).
-- `crates/webserver/` — Axum + SQLite REST API.
-  - `crates/webserver/src/main.rs` — router, DB pool, handlers for /tasks.
+- `crates/webserver/` — Axum + SQLite REST API and the web dashboard (http://127.0.0.1:3000/).
+  - `crates/webserver/src/main.rs` — startup, DB pool, `/health`, router assembly (`/api` 256 MiB body limit).
+  - `crates/webserver/src/tasks.rs` — /tasks CRUD handlers + DB helpers (+ unit/router tests).
+  - `crates/webserver/src/error.rs` — `AppError` (`{"error"}` JSON) and extractor-rejection mappings.
+  - `crates/webserver/src/api.rs` — /api/grep, /api/squeeze/*, /api/logs/analyze, /api/images/process (+ router tests).
+  - `crates/webserver/src/ui.rs` — serves the embedded `ui/` files (`include_str!`) (+ tests).
 - `crates/loganalyzer/` — streaming log stats CLI.
   - `crates/loganalyzer/src/lib.rs` — `Analyzer` (feed/report), serde `Report` types, `render_text` (+ unit test).
   - `crates/loganalyzer/src/main.rs` — clap args + file/stdin driver, text or JSON output.

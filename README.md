@@ -11,6 +11,18 @@ Mỗi công cụ là một binary crate riêng, dùng chung crate `common`.
 | `loganalyzer` | Phân tích log | Đọc stream log lớn, thống kê nhanh, top-N |
 | `imgcli` | Xử lý ảnh | Resize/crop/grayscale/brightness hàng loạt (song song với rayon) |
 
+## Dashboard web (cả 5 công cụ trong trình duyệt)
+```bash
+cargo run --release -p webserver
+```
+Rồi mở http://127.0.0.1:3000. Có 5 tab: Tìm kiếm, Nén file, Phân tích log, Xử lý ảnh, Công việc.
+Nên dùng `--release`: các phần xử lý nặng (regex, Huffman, resize ảnh) nhanh hơn bản debug khoảng 10 lần.
+
+## Demo CLI
+```bash
+powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
+```
+
 ## Yêu cầu
 - Rust stable (cài qua https://rustup.rs). Máy này dùng host `x86_64-pc-windows-gnu`.
 - **mingw-w64 trên PATH** (cung cấp `as.exe`, `dlltool.exe`, `gcc.exe`). Trên toolchain GNU, mọi crate đều cần nó
