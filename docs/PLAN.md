@@ -12,7 +12,7 @@ Create the workspace and a compiling skeleton for every crate.
 - Verify: `cargo build` whole workspace OK; `cargo test -p common` passes; `cargo run -p <each> -- --help` works.
 
 ## Task 2 — minigrep (tier: medium) — deps: 1
-Recursive regex search. clap flags: `-i/--ignore-case`, `-n/--line-number`, `--no-color`, `-c/--count`, `-l/--files-with-matches`, `-v/--invert-match`, `--hidden`; positional `<pattern> [paths...]` (default `.`). Walk via `common::discover_files`, skip binary files (NUL-byte sniff of first chunk), read line-by-line, colored highlight of the matched span with `owo-colors` (auto-off when not a TTY or `--no-color`). Print `path:line:` prefix. Unit test the core match/line-format logic.
+Recursive regex search. clap flags: `-i/--ignore-case`, `-N/--no-line-number` (line numbers on by default), `--no-color`, `-c/--count`, `-l/--files-with-matches`, `-v/--invert-match`, `--hidden`; positional `<pattern> [paths...]` (default `.`). Walk via `common::discover_files`, skip binary files (NUL-byte sniff of first chunk), read line-by-line, colored highlight of the matched span with `owo-colors` (auto-off when not a TTY or `--no-color`). Print `path:line:` prefix. Unit test the core match/line-format logic.
 - Verify: searching the repo for a known token highlights it; `-c`, `-l`, `-i`, `-v` behave; `--help` works.
 
 ## Task 3 — squeeze / Huffman (tier: careful) — deps: 1
@@ -33,8 +33,15 @@ Single-pass streaming (`BufReader`, line iterator — never load whole file). Re
 
 ## Status
 - [x] 1 scaffold
-- [ ] 2 minigrep
-- [ ] 3 squeeze
-- [ ] 4 webserver
-- [ ] 5 loganalyzer
-- [ ] 6 imgcli
+- [x] 2 minigrep
+- [x] 3 squeeze
+- [x] 4 webserver
+- [x] 5 loganalyzer
+- [x] 6 imgcli
+
+MVP done 2026-11-26: workspace builds, 54 tests pass, clippy `-D warnings` clean, each tool smoke-tested.
+
+## Follow-ups (not done)
+- imgcli: with `--out` + `--recursive`, same-named files from different subdirs overwrite each other; without `--out`, re-running reprocesses `*_out.*` files.
+- squeeze: reads the whole input into memory (two-pass Huffman); a streaming two-pass version would handle files larger than RAM.
+- loganalyzer: per-key HashMaps grow with the number of distinct IPs/paths (bounded by cardinality, not by file size).

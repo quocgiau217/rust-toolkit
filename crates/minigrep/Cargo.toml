@@ -7,3 +7,5 @@ edition.workspace = true
 common = { path = "../common" }
 clap = { workspace = true }
 anyhow = { workspace = true }
+regex = { workspace = true }
+owo-colors = { workspace = true }

@@ -6,4 +6,7 @@ edition.workspace = true
 [dependencies]
 common = { path = "../common" }
 clap = { workspace = true }
+regex = { workspace = true }
 anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

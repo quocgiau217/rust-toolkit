@@ -3,7 +3,18 @@ name = "webserver"
 version = "0.1.0"
 edition.workspace = true
 
-# TODO(task4): add axum + tokio + sqlx (need a C compiler for bundled SQLite).
 [dependencies]
-clap = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+# `sqlx/sqlite` pulls in the bundled libsqlite3-sys (needs a C compiler at build
+# time). We use the runtime query API (`sqlx::query`/`query_as`), NOT the
+# compile-time `query!` macros, so no live database is needed to build.
+sqlx = { workspace = true, features = ["sqlite"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
 anyhow = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# `ServiceExt::oneshot` for driving the router in tests (already in the tree via axum).
+tower = { version = "0.5", features = ["util"] }

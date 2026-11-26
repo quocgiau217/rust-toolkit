@@ -7,3 +7,5 @@ edition.workspace = true
 common = { path = "../common" }
 clap = { workspace = true }
 anyhow = { workspace = true }
+image = { workspace = true }
+rayon = { workspace = true }

@@ -15,7 +15,8 @@ Navigation index. One line per directory / significant file. Update when you add
   - `crates/minigrep/src/main.rs` — clap args + search driver.
 - `crates/squeeze/` — Huffman compress/decompress CLI.
   - `crates/squeeze/src/main.rs` — clap subcommands (compress/decompress).
-  - `crates/squeeze/src/huffman.rs` — codec: tree build, encode/decode, bit I/O, file format.
+  - `crates/squeeze/src/huffman.rs` — codec: tree build, encode/decode, bit I/O, file format (+ unit tests).
+  - `crates/squeeze/tests/cli.rs` — integration tests that run the real binary (round-trips, bad input).
 - `crates/webserver/` — Axum + SQLite REST API.
   - `crates/webserver/src/main.rs` — router, DB pool, handlers for /tasks.
 - `crates/loganalyzer/` — streaming log stats CLI.
