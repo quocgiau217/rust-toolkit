@@ -3,7 +3,7 @@
 //! Intentionally tiny: human-readable byte sizes, a thin file-discovery
 //! helper over `walkdir`, and a shared `Result` alias. No tool-specific logic.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
@@ -36,9 +36,21 @@ pub fn human_bytes(n: u64) -> String {
     format!("{value:.2} {}", UNITS[unit])
 }
 
+/// Rebuild a path from its components so it uses the platform's separator only.
+///
+/// On Windows a user-typed `crates/` joined with walked children yields mixed
+/// output like `crates/squeeze\src`; this turns it into `crates\squeeze\src`.
+/// It also drops redundant separators. On Unix it is effectively a no-op.
+pub fn normalize_separators(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
 /// Expand a set of input paths into a flat list of files.
 ///
-/// - Plain file paths pass through unchanged.
+/// Returned paths use the platform separator consistently
+/// (see [`normalize_separators`]).
+///
+/// - Plain file paths pass through (separator-normalized).
 /// - Directories are expanded via `walkdir`; recursion only happens when
 ///   `recursive` is true (otherwise only direct children are considered).
 /// - Dotfiles and dot-directories are skipped unless `include_hidden` is true.
@@ -49,7 +61,7 @@ pub fn discover_files(paths: &[PathBuf], recursive: bool, include_hidden: bool) 
     for path in paths {
         if path.is_file() {
             // Plain file paths pass through regardless of hidden status.
-            out.push(path.clone());
+            out.push(normalize_separators(path));
             continue;
         }
         if !path.is_dir() {
@@ -66,7 +78,7 @@ pub fn discover_files(paths: &[PathBuf], recursive: bool, include_hidden: bool) 
 
         for entry in walker.filter_map(|e| e.ok()) {
             if entry.file_type().is_file() {
-                out.push(entry.into_path());
+                out.push(normalize_separators(entry.path()));
             }
         }
     }
@@ -114,5 +126,41 @@ mod tests {
     #[test]
     fn human_bytes_gib() {
         assert_eq!(human_bytes(1024 * 1024 * 1024), "1.00 GiB");
+    }
+
+    #[test]
+    fn normalize_drops_redundant_separators() {
+        assert_eq!(
+            normalize_separators(Path::new("a//b/c")),
+            ["a", "b", "c"].iter().collect::<PathBuf>()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_unifies_mixed_separators_on_windows() {
+        assert_eq!(
+            normalize_separators(Path::new("crates/squeeze\\src/huffman.rs")).as_os_str(),
+            "crates\\squeeze\\src\\huffman.rs"
+        );
+        assert_eq!(
+            normalize_separators(Path::new("C:/Users/x\\y")).as_os_str(),
+            "C:\\Users\\x\\y"
+        );
+    }
+
+    #[test]
+    fn discover_files_output_has_no_mixed_separators() {
+        let dir = std::env::temp_dir().join(format!("common-norm-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub").join("f.txt"), "x").unwrap();
+        // Feed the root with forward slashes, as a user would type it.
+        let typed = PathBuf::from(dir.to_string_lossy().replace('\\', "/"));
+        let files = discover_files(&[typed], true, false);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(files.len(), 1);
+        let s = files[0].to_string_lossy().into_owned();
+        let other = if cfg!(windows) { '/' } else { '\\' };
+        assert!(!s.contains(other), "mixed separators in {s:?}");
     }
 }
