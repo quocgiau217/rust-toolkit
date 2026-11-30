@@ -9,27 +9,35 @@
 <body>
   <div class="app">
     <aside class="sidebar">
-      <div class="brand">rust-toolkit</div>
+      <div class="brand">
+        <span class="brand-tile" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z"/></svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">rust-toolkit</span>
+          <span class="brand-sub">5 công cụ hiệu năng cao</span>
+        </span>
+      </div>
       <nav class="nav" aria-label="Công cụ">
-        <a class="nav-item" href="#grep" data-route="grep">
-          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
-          <span>Tìm kiếm</span>
+        <a class="nav-item tool tool-grep" href="#grep" data-route="grep">
+          <span class="nav-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span>
+          <span class="nav-label">Tìm kiếm</span>
         </a>
-        <a class="nav-item" href="#squeeze" data-route="squeeze">
-          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5v4.5M5.5 3.5 8 6l2.5-2.5M8 14.5V10M5.5 12.5 8 10l2.5 2.5M2.5 8h11"/></svg>
-          <span>Nén file</span>
+        <a class="nav-item tool tool-squeeze" href="#squeeze" data-route="squeeze">
+          <span class="nav-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M8 1.5v4.5M5.5 3.5 8 6l2.5-2.5M8 14.5V10M5.5 12.5 8 10l2.5 2.5M2.5 8h11"/></svg></span>
+          <span class="nav-label">Nén file</span>
         </a>
-        <a class="nav-item" href="#logs" data-route="logs">
-          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6"/></svg>
-          <span>Phân tích log</span>
+        <a class="nav-item tool tool-logs" href="#logs" data-route="logs">
+          <span class="nav-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6"/></svg></span>
+          <span class="nav-label">Phân tích log</span>
         </a>
-        <a class="nav-item" href="#images" data-route="images">
-          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="6" cy="6.5" r="1.25"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/></svg>
-          <span>Xử lý ảnh</span>
+        <a class="nav-item tool tool-images" href="#images" data-route="images">
+          <span class="nav-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="6" cy="6.5" r="1.25"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/></svg></span>
+          <span class="nav-label">Xử lý ảnh</span>
         </a>
-        <a class="nav-item" href="#tasks" data-route="tasks">
-          <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="2.5"/><path d="m5.25 8.25 2 2 3.5-4"/></svg>
-          <span>Công việc</span>
+        <a class="nav-item tool tool-tasks" href="#tasks" data-route="tasks">
+          <span class="nav-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="2" y="2" width="12" height="12" rx="2.5"/><path d="m5.25 8.25 2 2 3.5-4"/></svg></span>
+          <span class="nav-label">Công việc</span>
         </a>
       </nav>
     </aside>
@@ -38,12 +46,16 @@
       <div class="content">
 
         <!-- 1. Tìm kiếm -->
-        <section class="panel" id="panel-grep" data-panel="grep" aria-labelledby="grep-title" hidden>
-          <header class="panel-header">
-            <h1 class="panel-title" id="grep-title">Tìm kiếm</h1>
+        <section class="panel tool tool-grep" id="panel-grep" data-panel="grep" aria-labelledby="grep-title" hidden>
+          <header class="hero">
+            <span class="hero-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span>
+            <div class="hero-text">
+              <h1 class="hero-title" id="grep-title">Tìm kiếm</h1>
+              <p class="hero-desc">Quét hàng nghìn file bằng regex trong tích tắc</p>
+            </div>
             <p class="panel-meta" id="grep-meta"></p>
           </header>
-          <form class="controls" id="grep-form" novalidate>
+          <form class="card controls" id="grep-form" novalidate>
             <div class="field-row">
               <div class="field field-wide">
                 <label for="grep-pattern">Biểu thức regex</label>
@@ -62,46 +74,56 @@
             </div>
             <p class="error-line" id="grep-error" role="alert" hidden></p>
           </form>
-          <div id="grep-output">
+          <div class="output" id="grep-output">
             <p class="empty">Nhập biểu thức regex và thư mục để bắt đầu tìm.</p>
           </div>
         </section>
 
         <!-- 2. Nén file -->
-        <section class="panel" id="panel-squeeze" data-panel="squeeze" aria-labelledby="squeeze-title" hidden>
-          <header class="panel-header">
-            <h1 class="panel-title" id="squeeze-title">Nén file</h1>
+        <section class="panel tool tool-squeeze" id="panel-squeeze" data-panel="squeeze" aria-labelledby="squeeze-title" hidden>
+          <header class="hero">
+            <span class="hero-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M8 1.5v4.5M5.5 3.5 8 6l2.5-2.5M8 14.5V10M5.5 12.5 8 10l2.5 2.5M2.5 8h11"/></svg></span>
+            <div class="hero-text">
+              <h1 class="hero-title" id="squeeze-title">Nén file</h1>
+              <p class="hero-desc">Thuật toán Huffman tự viết, giải nén khớp từng byte</p>
+            </div>
             <p class="panel-meta" id="squeeze-meta"></p>
           </header>
-          <div class="controls">
+          <div class="card controls">
             <div class="dropzone" id="squeeze-drop" role="button" tabindex="0" aria-describedby="squeeze-chosen">
+              <svg class="icon dz-icon" viewBox="0 0 16 16" width="30" height="30" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.75 12.5H4.5a3 3 0 0 1-.6-5.94 4.25 4.25 0 0 1 8.2-.9A3.25 3.25 0 0 1 11.75 12.5h-.5"/><path d="M8 14V8.25"/><path d="M5.75 10.25 8 8l2.25 2.25"/></svg>
               <span class="dropzone-text">Kéo file vào đây hoặc bấm để chọn</span>
               <span class="dropzone-file" id="squeeze-chosen"></span>
               <input type="file" id="squeeze-file" class="file-input" aria-label="Chọn file" tabindex="-1">
             </div>
             <div class="button-row">
-              <button class="btn btn-primary" id="squeeze-compress" type="button" disabled>Nén</button>
-              <button class="btn btn-secondary" id="squeeze-decompress" type="button" disabled>Giải nén .huf</button>
+              <button class="btn btn-primary" id="squeeze-compress" type="button">Nén</button>
+              <button class="btn btn-secondary" id="squeeze-decompress" type="button">Giải nén .huf</button>
             </div>
             <p class="error-line" id="squeeze-error" role="alert" hidden></p>
           </div>
-          <div id="squeeze-output">
+          <div class="output" id="squeeze-output">
             <p class="empty">Chọn một file để nén hoặc giải nén.</p>
           </div>
-          <div id="squeeze-history" hidden>
+          <div class="history" id="squeeze-history" hidden>
             <h2 class="section-title">Lịch sử</h2>
-            <ul class="history-list" id="squeeze-history-list"></ul>
+            <ul class="card history-list" id="squeeze-history-list"></ul>
           </div>
         </section>
 
         <!-- 3. Phân tích log -->
-        <section class="panel" id="panel-logs" data-panel="logs" aria-labelledby="logs-title" hidden>
-          <header class="panel-header">
-            <h1 class="panel-title" id="logs-title">Phân tích log</h1>
+        <section class="panel tool tool-logs" id="panel-logs" data-panel="logs" aria-labelledby="logs-title" hidden>
+          <header class="hero">
+            <span class="hero-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6"/></svg></span>
+            <div class="hero-text">
+              <h1 class="hero-title" id="logs-title">Phân tích log</h1>
+              <p class="hero-desc">Đọc stream hàng trăm nghìn dòng, thống kê tức thì</p>
+            </div>
             <p class="panel-meta" id="logs-meta"></p>
           </header>
-          <div class="controls">
+          <div class="card controls">
             <div class="dropzone" id="logs-drop" role="button" tabindex="0" aria-describedby="logs-chosen">
+              <svg class="icon dz-icon" viewBox="0 0 16 16" width="30" height="30" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.75 12.5H4.5a3 3 0 0 1-.6-5.94 4.25 4.25 0 0 1 8.2-.9A3.25 3.25 0 0 1 11.75 12.5h-.5"/><path d="M8 14V8.25"/><path d="M5.75 10.25 8 8l2.25 2.25"/></svg>
               <span class="dropzone-text">Kéo file vào đây hoặc bấm để chọn</span>
               <span class="dropzone-file" id="logs-chosen"></span>
               <input type="file" id="logs-file" class="file-input" aria-label="Chọn file log" tabindex="-1">
@@ -127,19 +149,24 @@
             </div>
             <p class="error-line" id="logs-error" role="alert" hidden></p>
           </div>
-          <div id="logs-output">
+          <div class="output" id="logs-output">
             <p class="empty">Chọn file log để xem thống kê.</p>
           </div>
         </section>
 
         <!-- 4. Xử lý ảnh -->
-        <section class="panel" id="panel-images" data-panel="images" aria-labelledby="images-title" hidden>
-          <header class="panel-header">
-            <h1 class="panel-title" id="images-title">Xử lý ảnh</h1>
+        <section class="panel tool tool-images" id="panel-images" data-panel="images" aria-labelledby="images-title" hidden>
+          <header class="hero">
+            <span class="hero-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="2" y="2.5" width="12" height="11" rx="2"/><circle cx="6" cy="6.5" r="1.25"/><path d="m2.5 12 3.5-3.5 2.5 2.5 2-2 3 3"/></svg></span>
+            <div class="hero-text">
+              <h1 class="hero-title" id="images-title">Xử lý ảnh</h1>
+              <p class="hero-desc">Resize, cắt, chỉnh màu hàng loạt, chạy song song</p>
+            </div>
             <p class="panel-meta" id="images-meta"></p>
           </header>
-          <div class="controls">
+          <div class="card controls">
             <div class="dropzone" id="images-drop" role="button" tabindex="0">
+              <svg class="icon dz-icon" viewBox="0 0 16 16" width="30" height="30" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.75 12.5H4.5a3 3 0 0 1-.6-5.94 4.25 4.25 0 0 1 8.2-.9A3.25 3.25 0 0 1 11.75 12.5h-.5"/><path d="M8 14V8.25"/><path d="M5.75 10.25 8 8l2.25 2.25"/></svg>
               <span class="dropzone-text">Kéo file vào đây hoặc bấm để chọn</span>
               <input type="file" id="images-file" class="file-input" aria-label="Chọn ảnh" accept="image/*" multiple tabindex="-1">
             </div>
@@ -170,27 +197,38 @@
             </div>
             <p class="error-line" id="images-error" role="alert" hidden></p>
           </div>
-          <div id="images-output">
+          <div class="output" id="images-output">
             <p class="empty">Chọn ảnh để đổi kích thước, cắt hoặc chỉnh màu.</p>
           </div>
         </section>
 
         <!-- 5. Công việc -->
-        <section class="panel" id="panel-tasks" data-panel="tasks" aria-labelledby="tasks-title" hidden>
-          <header class="panel-header">
-            <h1 class="panel-title" id="tasks-title">Công việc</h1>
+        <section class="panel tool tool-tasks" id="panel-tasks" data-panel="tasks" aria-labelledby="tasks-title" hidden>
+          <header class="hero">
+            <span class="hero-tile" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="2" y="2" width="12" height="12" rx="2.5"/><path d="m5.25 8.25 2 2 3.5-4"/></svg></span>
+            <div class="hero-text">
+              <h1 class="hero-title" id="tasks-title">Công việc</h1>
+              <p class="hero-desc">Danh sách việc cần làm, lưu trong SQLite</p>
+            </div>
             <p class="panel-meta" id="tasks-meta"></p>
           </header>
-          <form class="controls" id="tasks-form" novalidate>
+          <form class="card controls" id="tasks-form" novalidate>
             <div class="field-row">
               <div class="field field-wide">
                 <label for="tasks-input" class="visually-hidden">Công việc mới</label>
                 <input id="tasks-input" class="input" type="text" placeholder="Học ownership trong Rust" autocomplete="off">
               </div>
-              <button class="btn btn-primary" id="tasks-submit" type="submit">Thêm</button>
+              <button class="btn btn-primary" id="tasks-submit" type="submit"><svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v9"/><path d="M3.5 8h9"/></svg>Thêm</button>
             </div>
             <p class="error-line" id="tasks-error" role="alert" hidden></p>
           </form>
+          <div class="card progress-card" id="tasks-progress" hidden>
+            <div class="progress-head">
+              <span class="progress-title">Tiến độ</span>
+              <span class="progress-count" id="tasks-progress-text"></span>
+            </div>
+            <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="tasks-progress-fill"></div></div>
+          </div>
           <div class="pills" role="group" aria-label="Lọc công việc">
             <button class="pill" type="button" data-filter="all" aria-pressed="true">Tất cả <span class="pill-count" id="tasks-count-all">0</span></button>
             <button class="pill" type="button" data-filter="active" aria-pressed="false">Đang làm <span class="pill-count" id="tasks-count-active">0</span></button>

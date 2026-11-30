@@ -142,3 +142,90 @@ hidden `<input type=file>`, drag-over → `--surface-sunken` + `--accent` border
 
 Accessibility: every input has a `<label>`; icon-only buttons have `aria-label`; charts have a text alternative
 (the table view / aria-label summary); everything keyboard reachable.
+
+## UI v2 "vivid" (approved 2026-11-26) — supersedes the visual tokens above
+Approved mockup: each tool has an identity color, a tinted hero header, icon-chip stat tiles, motion. All behavior,
+copy, API usage, states, and accessibility rules above stay; only the look changes (plus the two fixes at the end).
+
+**Base tokens**
+
+| token | light | dark |
+|---|---|---|
+| `--page` | `#f6f7f9` | `#0e1015` |
+| `--surface` (cards, sidebar) | `#ffffff` | `#161922` |
+| `--surface-sunken` (inputs, tracks, chips) | `#f1f3f6` | `#1d212c` |
+| `--text` / `--text-2` / `--text-3` | `#0f172a` / `#475569` / `#8a94a6` | `#eef1f6` / `#b4bccb` / `#7d879a` |
+| `--border` / `--border-strong` | `rgba(15,23,42,.08)` / `rgba(15,23,42,.16)` | `rgba(255,255,255,.08)` / `rgba(255,255,255,.16)` |
+| `--shadow-card` | `0 1px 2px rgba(16,24,40,.04), 0 4px 16px rgba(16,24,40,.06)` | `none` (border carries the edge) |
+| `--shadow-lift` (hover) | `0 2px 4px rgba(16,24,40,.06), 0 10px 28px rgba(16,24,40,.10)` | `0 0 0 1px var(--border-strong)` |
+
+Status colors (`--good #0ca30c`, `--warning #fab219`, `--critical #d03b3b`, `--neutral-mark #8a94a6`) are unchanged and
+never replaced by a tool color. Radius: cards 16px, controls 10px, pills/progress 999px. Weights 400/500/600 (600 only for
+hero titles and stat values). Font stack unchanged.
+
+**Tool identity colors.** Each panel root sets `--c`, `--c-ink`, `--c-soft`, `--c-softer`, `--c-ring`; every accent inside the
+panel (primary button, focus ring, drop zone, chart bars, marks, progress) uses these, never a hard-coded hex.
+
+| tool | `--c` (button fill, both modes; white text ≥4.88:1) | `--c-ink` light (text/icons) | `--c-ink` dark (text/icons/bars) | `--c-soft` / `--c-softer` / `--c-ring` |
+|---|---|---|---|---|
+| grep | `#2563c9` | `#2563c9` | `#7fb0f5` | rgba(37,99,201, .12 / .06 / .45) |
+| squeeze | `#6247d8` | `#6247d8` | `#a99ff5` | rgba(98,71,216, .12 / .06 / .45) |
+| logs | `#0d7f5b` | `#0d7f5b` | `#4fd1a5` | rgba(13,127,91, .12 / .06 / .45) |
+| images | `#c2491a` | `#c2491a` | `#f39a76` | rgba(194,73,26, .12 / .06 / .45) |
+| tasks | `#467f10` | `#467f10` | `#9bd65a` | rgba(70,127,16, .12 / .06 / .45) |
+
+In dark mode raise the soft alphas by .06 (e.g. .18 / .10). Chart bars: `--c-ink` (so they clear 3:1 on the dark surface);
+the peak column uses `color-mix(in srgb, var(--c) 70%, black)` in light and `#ffffff`-mixed `--c-ink` (`color-mix(in srgb, var(--c-ink) 70%, white)`) in dark.
+
+**Brand (sidebar top):** 32px tile, radius 10px, `linear-gradient(135deg,#f07a3a,#c2491a)`, white inline-SVG bolt icon;
+next to it "rust-toolkit" (14px/600) and "5 công cụ hiệu năng cao" (11px `--text-3`).
+
+**Sidebar:** `--surface` with right border. Nav item = 28px icon tile (radius 8px, bg `--c-soft`, icon `--c-ink`) + label.
+Hover: bg `--surface-sunken`. Active: bg `--c-softer`, label `--text` 500, icon tile bg `--c`, icon white. Each nav item
+carries its tool's color variables. Mobile (<760px): top bar keeps the icon tiles, labels 12px under or beside the tile.
+
+**Hero header (top of each panel):** card radius 16px, padding 18px 20px, background
+`linear-gradient(120deg, var(--c-soft) 0%, var(--c-softer) 45%, transparent 100%)` over `--surface`, 1px `--border`.
+Left: 46px tile (radius 12px, bg `--c`, white 22px icon). Then title (22px/600) and a one-line description (13px `--text-2`):
+grep "Quét hàng nghìn file bằng regex trong tích tắc", squeeze "Thuật toán Huffman tự viết, giải nén khớp từng byte",
+logs "Đọc stream hàng trăm nghìn dòng, thống kê tức thì", images "Resize, cắt, chỉnh màu hàng loạt, chạy song song",
+tasks "Danh sách việc cần làm, lưu trong SQLite". The previous right-aligned meta line moves into the hero's right side.
+
+**Cards:** `--surface`, 1px `--border`, `--shadow-card`, radius 16px. Clickable/result cards lift on hover
+(`--shadow-lift`, translateY(-1px)). **Primary buttons:** bg `--c`, white text 500, radius 10px, height 38px, hover
+`filter: brightness(1.07)`, active `scale(.98)`, focus ring `0 0 0 3px var(--c-ring)`. Secondary: `--surface-sunken`, `--text`.
+**Inputs:** `--surface-sunken` bg, transparent border; focus: border `--c`, ring `0 0 0 3px var(--c-soft)`.
+**Stat tiles:** card style, label row = 22px icon chip (`--c-soft` bg, `--c-ink` icon) + 12px label; value 26px/600;
+optional sub-line 12px `--text-3`. **Drop zone:** 1.5px dashed `--c-ring`, bg `--c-softer`, radius 16px, 30px cloud-upload
+icon in `--c-ink`; drag-over: solid border `--c`, bg `--c-soft`, icon scale 1.08.
+
+**Per panel**
+- grep: stat tiles "Kết quả", "File khớp" (sub "trên N file" = files_scanned), "Thời gian". File headers: bg `--c-softer`,
+  path in `--c-ink` mono. `<mark>`: bg `--c-soft` (dark: .28 alpha), text inherits, radius 3px.
+- squeeze: result card shows a big "−39,6%" (space saved = 1 − out/in; for decompress show "×1,66" expansion instead) at
+  26px/600, the "36,5 MB → 22,0 MB · 664 ms" line, a 10px pill progress bar (track `--surface-sunken`, fill `--c`),
+  the verified badge as a pill (bg rgba(12,163,12,.14), text `#0a7a0a` light / `#5fd35f` dark, check icon), and the download
+  as a primary button "Tải <file>".
+- logs: tiles "Tổng dòng" (list icon), "Đã phân tích" as % with sub "N dòng lỗi" (circle-check), "Tổng dung lượng"
+  (database), "Thời gian" (clock, sub "TB x / request"). Per-hour chart in a card: header "Request theo giờ" + right
+  "cao nhất HH:00" in `--text-3`; bars `--c-ink` with the peak in the peak color; 4px top radius; keep tooltip and table toggle.
+  Status bars unchanged (status colors). Top tables: inline bars `--c-ink` at 35% opacity.
+- images: selected files as chips (bg `--surface-sunken`); result cards in a grid with a 16:10 preview (radius 12px),
+  hover lift; summary as a pill "8 ảnh · song song" (bg `--c-soft`, text `--c-ink`) + "8 thành công · 0 lỗi · 168 ms".
+- tasks: a progress card "Tiến độ" + "X/Y xong" + 8px pill bar in `--c` above the list. Custom checkbox: 20px tile radius 6px,
+  unchecked 1.5px `--border-strong`, checked bg `--c` with white check (keep a real `<input type=checkbox>`, visually styled).
+  Row hover bg `--surface-sunken`; trash button visible on row hover/focus-within (always visible on touch: `@media (hover:none)`).
+
+**Motion** (all disabled under `@media (prefers-reduced-motion: reduce)`):
+- tab switch: incoming panel `opacity 0→1, translateY(6px→0)`, 180ms ease-out.
+- result reveal: direct children of the result area fade/slide in with 30ms stagger, 220ms.
+- stat values count up from 0 over 500ms (easeOutCubic) when a new result renders; final text exactly the formatted value.
+- chart bars grow from height 0, 400ms ease-out, 12ms stagger; status bars grow width the same way.
+- busy: the result area shows 3 skeleton blocks (radius 12px, `--surface-sunken` with a moving highlight shimmer 1.2s);
+  the button shows a 14px spinner + "Đang xử lý…".
+
+**Two fixes bundled with v2**
+1. Squeeze buttons are never disabled. Clicking with no file chosen shows "Chọn một file trước." inline (danger text) and
+   briefly pulses the drop zone border (600ms).
+2. Per-hour chart columns are keyboard-focusable (`tabindex=0`, `role="img"`, `aria-label="14:00, 16.368 request"`), and
+   focus shows the same tooltip as hover.
