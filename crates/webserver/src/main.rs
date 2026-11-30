@@ -12,6 +12,7 @@
 
 mod api;
 mod error;
+mod spool;
 mod tasks;
 mod ui;
 

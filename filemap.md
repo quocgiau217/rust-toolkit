@@ -26,10 +26,12 @@ Navigation index. One line per directory / significant file. Update when you add
   - `crates/webserver/src/tasks.rs` — /tasks CRUD handlers + DB helpers (+ unit/router tests).
   - `crates/webserver/src/error.rs` — `AppError` (`{"error"}` JSON) and extractor-rejection mappings.
   - `crates/webserver/src/api.rs` — /api/grep, /api/squeeze/*, /api/logs/analyze, /api/images/process (+ router tests).
+  - `crates/webserver/src/spool.rs` — temp-file spooling for /api/squeeze: `TempPath`, `spool_body` (413 cap), self-deleting `file_body` stream, `CompareWriter` (+ tests).
   - `crates/webserver/src/ui.rs` — serves the embedded `ui/` files (`include_str!`) (+ tests).
 - `crates/loganalyzer/` — streaming log stats CLI.
   - `crates/loganalyzer/src/lib.rs` — `Analyzer` (feed/report), serde `Report` types, `render_text` (+ unit test).
   - `crates/loganalyzer/src/main.rs` — clap args + file/stdin driver, text or JSON output.
+  - `crates/loganalyzer/src/topk.rs` — `BoundedCounter`: memory-bounded per-key counts with a reported max error (+ tests).
   - `crates/loganalyzer/src/parser.rs` — access-log line parser (regex).
 - `crates/imgcli/` — batch image processing CLI.
   - `crates/imgcli/src/lib.rs` — `Ops`/`ResizeSpec`, flag parsers, `apply` transform pipeline (+ unit tests).

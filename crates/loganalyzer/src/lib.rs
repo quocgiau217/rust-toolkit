@@ -6,6 +6,7 @@
 //! [`render_text`] formats it as the aligned text report the CLI prints.
 
 pub mod parser;
+pub mod topk;
 
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -13,6 +14,7 @@ use std::io::BufRead;
 use serde::Serialize;
 
 use parser::{parse_line, LogFormat};
+use topk::BoundedCounter;
 
 /// Bounded aggregate counters accumulated across all input lines.
 #[derive(Default)]
@@ -22,8 +24,8 @@ struct Stats {
     unparsed: u64,
     status_class: [u64; 6],  // index 0 unused; 1..=5 for 1xx..5xx
     other_status_class: u64, // status codes outside 100..=599
-    by_ip: HashMap<String, u64>,
-    by_path: HashMap<String, u64>,
+    by_ip: BoundedCounter<String>,
+    by_path: BoundedCounter<String>,
     by_status: HashMap<u16, u64>,
     total_bytes: u64,
     per_hour: HashMap<String, u64>,
@@ -42,8 +44,8 @@ impl Stats {
                     self.other_status_class += 1;
                 }
                 let hour = entry.hour_bucket();
-                *self.by_ip.entry(entry.host).or_insert(0) += 1;
-                *self.by_path.entry(entry.path).or_insert(0) += 1;
+                self.by_ip.add(entry.host);
+                self.by_path.add(entry.path);
                 *self.by_status.entry(entry.status).or_insert(0) += 1;
                 self.total_bytes += entry.bytes;
                 *self.per_hour.entry(hour).or_insert(0) += 1;
@@ -85,15 +87,23 @@ pub struct Report {
     pub total_bytes: u64,
     pub average_bytes: f64,
     pub top_ips: Vec<Ranked<String>>,
+    /// How much a `top_ips` count may exceed the true count (0 = exact).
+    /// Non-zero only when the log had more distinct IPs than the key limit.
+    pub top_ips_max_error: u64,
     pub top_paths: Vec<Ranked<String>>,
+    /// Same as `top_ips_max_error`, for `top_paths`.
+    pub top_paths_max_error: u64,
     pub top_status: Vec<Ranked<u16>>,
     pub requests_per_hour: Vec<HourCount>,
 }
 
-/// Return the top-`n` entries of `map`, sorted by count descending then by key
+/// Return the top-`n` entries, sorted by count descending then by key
 /// ascending for deterministic output.
-fn top_n<K: Clone + Ord + Serialize>(map: &HashMap<K, u64>, n: usize) -> Vec<Ranked<K>> {
-    let mut items: Vec<(K, u64)> = map.iter().map(|(k, v)| (k.clone(), *v)).collect();
+fn top_n<'a, K: Clone + Ord + Serialize + 'a>(
+    entries: impl Iterator<Item = (&'a K, &'a u64)>,
+    n: usize,
+) -> Vec<Ranked<K>> {
+    let mut items: Vec<(K, u64)> = entries.map(|(k, v)| (k.clone(), *v)).collect();
     items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     items
         .into_iter()
@@ -126,11 +136,24 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    /// New analyzer parsing lines in `format`.
+    /// New analyzer parsing lines in `format`, with the default per-counter
+    /// key limit ([`topk::DEFAULT_KEY_LIMIT`]).
     pub fn new(format: LogFormat) -> Self {
+        Self::with_key_limit(format, topk::DEFAULT_KEY_LIMIT)
+    }
+
+    /// New analyzer whose IP and path counters each keep exact counts for up
+    /// to `key_limit` distinct keys and never hold more than `2 × key_limit`
+    /// (see [`topk::BoundedCounter`]). Memory is then bounded regardless of
+    /// the log's size or cardinality.
+    pub fn with_key_limit(format: LogFormat, key_limit: usize) -> Self {
         Self {
             format,
-            stats: Stats::default(),
+            stats: Stats {
+                by_ip: BoundedCounter::new(key_limit),
+                by_path: BoundedCounter::new(key_limit),
+                ..Stats::default()
+            },
         }
     }
 
@@ -176,9 +199,11 @@ impl Analyzer {
             status_classes,
             total_bytes: stats.total_bytes,
             average_bytes: stats.average_bytes(),
-            top_ips: top_n(&stats.by_ip, top),
-            top_paths: top_n(&stats.by_path, top),
-            top_status: top_n(&stats.by_status, top),
+            top_ips: top_n(stats.by_ip.iter(), top),
+            top_ips_max_error: stats.by_ip.max_error(),
+            top_paths: top_n(stats.by_path.iter(), top),
+            top_paths_max_error: stats.by_path.max_error(),
+            top_status: top_n(stats.by_status.iter(), top),
             requests_per_hour: per_hour_sorted(&stats.per_hour),
         }
     }
@@ -215,9 +240,19 @@ pub fn render_text(report: &Report) -> String {
         common::human_bytes(report.average_bytes.round() as u64)
     ));
 
-    render_ranked(&mut out, "Top IPs", &report.top_ips);
-    render_ranked(&mut out, "Top paths", &report.top_paths);
-    render_ranked(&mut out, "Top status codes", &report.top_status);
+    render_ranked(
+        &mut out,
+        "Top IPs",
+        &report.top_ips,
+        report.top_ips_max_error,
+    );
+    render_ranked(
+        &mut out,
+        "Top paths",
+        &report.top_paths,
+        report.top_paths_max_error,
+    );
+    render_ranked(&mut out, "Top status codes", &report.top_status, 0);
 
     out.push_str("Requests per hour\n");
     let hour_width = report
@@ -240,12 +275,19 @@ pub fn render_text(report: &Report) -> String {
 }
 
 /// Render a top-N table with right-aligned counts and the key alongside.
+/// A non-zero `max_error` marks the counts as approximate.
 fn render_ranked<K: Serialize + std::fmt::Display>(
     out: &mut String,
     title: &str,
     rows: &[Ranked<K>],
+    max_error: u64,
 ) {
     out.push_str(title);
+    if max_error > 0 {
+        out.push_str(&format!(
+            " (approximate: too many distinct keys; each count may be up to {max_error} too high)"
+        ));
+    }
     out.push('\n');
     if rows.is_empty() {
         out.push_str("  (none)\n\n");
@@ -287,5 +329,35 @@ mod tests {
         assert_eq!(analyzer.stats.total_lines, 2);
         assert_eq!(analyzer.stats.parsed, 2);
         assert_eq!(analyzer.stats.status_class[4], 1);
+    }
+
+    #[test]
+    fn many_distinct_paths_stay_bounded_and_flagged() {
+        let mut log = String::new();
+        for i in 0..5_000 {
+            // One hot path every other line, the rest unique.
+            let path = if i % 2 == 0 {
+                "/hot".to_string()
+            } else {
+                format!("/p{i}")
+            };
+            log.push_str(&format!(
+                "1.1.1.1 - - [10/Oct/2000:13:55:36 -0700] \"GET {path} HTTP/1.0\" 200 1\n"
+            ));
+        }
+        let mut analyzer = Analyzer::with_key_limit(LogFormat::Auto, 100);
+        analyzer.feed(log.as_bytes()).unwrap();
+        assert!(analyzer.stats.by_path.len() < 200);
+
+        let report = analyzer.report(3);
+        assert_eq!(report.top_paths[0].key, "/hot");
+        let err = report.top_paths_max_error;
+        assert!(err > 0);
+        assert!(report.top_paths[0].count >= 2_500 && report.top_paths[0].count <= 2_500 + err);
+        // A single IP never exceeds the limit: exact.
+        assert_eq!(report.top_ips_max_error, 0);
+        assert_eq!(report.top_ips[0].count, 5_000);
+        assert!(render_text(&report).contains("Top paths (approximate"));
+        assert!(!render_text(&report).contains("Top IPs (approximate"));
     }
 }

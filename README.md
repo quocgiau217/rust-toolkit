@@ -20,6 +20,7 @@ Cổng 3000 đang bận thì server báo rõ và gợi ý lệnh; chọn cổng 
 ```powershell
 $env:PORT="3001"; cargo run --release -p webserver
 ```
+Tab Nén xử lý theo luồng qua file tạm: nhận file tới 4 GiB mà RAM server gần như không đổi.
 Nên dùng `--release`: các phần xử lý nặng (regex, Huffman, resize ảnh) nhanh hơn bản debug khoảng 10 lần.
 
 ## Demo CLI
@@ -40,7 +41,7 @@ Thêm `-KeepServer` nếu muốn giữ nó chạy tiếp.
 ## Build & test
 ```bash
 cargo build                                        # build cả workspace
-cargo test                                         # 91 test
+cargo test                                         # 99 test
 cargo clippy --all-targets -- -D warnings          # lint
 cargo build --release                              # bản tối ưu (nhanh hơn nhiều khi đo hiệu năng)
 ```
@@ -70,6 +71,8 @@ cargo run -p webserver
 # 4) loganalyzer — thống kê file log
 cargo run -p loganalyzer -- access.log --top 10
 cargo run -p loganalyzer -- access.log --json
+#    RAM có giới hạn kể cả khi log có hàng triệu IP/đường dẫn khác nhau: đếm chính xác tới --max-keys (mặc định 100000),
+#    vượt ngưỡng thì top-N thành ước lượng và báo kèm sai số tối đa
 
 # 5) imgcli — resize (giữ tỉ lệ) + grayscale hàng loạt ảnh trong ./photos ra ./out, chạy song song
 cargo run -p imgcli -- --width 800 --grayscale ./photos -o ./out

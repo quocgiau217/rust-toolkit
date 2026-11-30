@@ -11,7 +11,7 @@ Phase 1 behavior (CLIs, `/health`, `/tasks`) must keep working unchanged.
 - UI is three static files in `crates/webserver/ui/` (`index.html`, `style.css`, `app.js`), embedded with
   `include_str!` so the binary is self-contained. Vanilla JS, no build step, **no external CDN/fonts** (offline tool).
 - CPU-heavy work runs in `tokio::task::spawn_blocking`. Image batches parallelize with `rayon` inside that.
-- Server binds `127.0.0.1` only. `/api/*` body limit: 256 MiB.
+- Server binds `127.0.0.1` only. `/api/*` body limit: 256 MiB, except `/api/squeeze/*`, which streams the upload to a temp file, codes file → file and streams the result back (constant memory; 4 GiB cap, 413 beyond; temp files removed when the download ends).
 
 ## Library APIs (task 7)
 `minigrep` (`crates/minigrep/src/lib.rs`):
@@ -39,6 +39,7 @@ impl Analyzer { pub fn new(format: LogFormat) -> Self;
                 pub fn report(&self, top: usize) -> Report; }
 pub fn render_text(report: &Report) -> String;
 // Report, Ranked<K>, HourCount stay serde::Serialize with today's field names.
+// Report also carries top_ips_max_error / top_paths_max_error (0 = exact; see loganalyzer::topk).
 ```
 `imgcli`:
 ```rust
@@ -60,7 +61,7 @@ API maps the typed `imgcli::OptionError` rather than passing the CLI's English t
 | `GET /` , `/style.css`, `/app.js` | — | embedded UI files, correct `content-type`, `cache-control: no-cache` |
 | `POST /api/grep` | JSON `{pattern, path=".", ignore_case=false, invert=false, hidden=false, max_matches=500}` | `{files_scanned, files_matched, total_matches, truncated, elapsed_ms, errors:[str], matches:[{path, line, segments:[{t:str, m:bool}]}]}` |
 | `POST /api/squeeze/compress?name=<file>` | raw file bytes | raw `.huf` bytes; headers `x-original-size`, `x-output-size`, `x-elapsed-ms`, `x-verified: true/false` (decompress(compress(x)) == x), `content-disposition: attachment; filename="<name>.huf"` |
-| `POST /api/squeeze/decompress?name=<file>` | raw `.huf` bytes | raw original bytes; same headers (no x-verified); filename = name minus `.huf` (else `+ .out`); bad magic → 400 |
+| `POST /api/squeeze/decompress?name=<file>` | raw `.huf` bytes | raw original bytes; same headers (no x-verified); filename = name minus `.huf` (else `+ .out`); bad magic or damaged stream → 400 with a Vietnamese message |
 | `POST /api/logs/analyze?top=10&format=auto` | raw log bytes | `{report: <loganalyzer Report>, elapsed_ms, input_bytes}` |
 | `POST /api/images/process` | `multipart/form-data`: `files` (repeated), optional text fields `resize` ("WxH"), `width`, `height`, `crop` ("x,y,w,h"), `grayscale` ("true"), `brightness` (int) | `{elapsed_ms, ok, failed, results:[{name, ok, error?, in_w, in_h, out_w, out_h, out_bytes, data_url}]}`; output always PNG, `data_url` = `data:image/png;base64,...` |
 

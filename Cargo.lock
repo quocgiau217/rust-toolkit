@@ -2736,6 +2736,8 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "common",
+ "futures-util",
  "image",
  "imgcli",
  "loganalyzer",

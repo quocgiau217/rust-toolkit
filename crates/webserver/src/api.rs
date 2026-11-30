@@ -2,12 +2,13 @@
 //! "HTTP API"). Every tool call runs inside `tokio::task::spawn_blocking`, and
 //! `elapsed_ms` measures only that tool work (not the upload).
 
-use std::io::Cursor;
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Cursor, Read, Seek};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{
         multipart::{Multipart, MultipartRejection},
         rejection::{BytesRejection, JsonRejection, QueryRejection},
@@ -25,9 +26,14 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
+use crate::spool;
 
 /// Longest grep line (in chars) returned before it is cut and ends with `…`.
 const MAX_LINE_CHARS: usize = 400;
+
+/// Largest upload `/api/squeeze/*` accepts. These routes stream through temp
+/// files (memory stays constant), so the cap only bounds temp disk use.
+pub const SQUEEZE_MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// The `/api` routes (mounted under `/api` by `main::app`).
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
@@ -272,28 +278,31 @@ fn decompressed_name(name: &str) -> String {
     }
 }
 
-/// Raw-bytes download response with the size/elapsed headers.
+/// File download response streamed from disk, with the size/elapsed headers.
+/// The file at `output` is deleted once the download ends.
 fn download(
-    bytes: Vec<u8>,
+    output: &Path,
     filename: &str,
-    original_size: usize,
+    stats: squeeze::Stats,
     elapsed: u64,
     verified: Option<bool>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, AppError> {
+    let body = spool::file_body(output).map_err(io_err("opening result file"))?;
     let mut headers = HeaderMap::new();
     let num = |n: u64| HeaderValue::from_str(&n.to_string()).expect("digits are a valid header");
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
+    headers.insert(header::CONTENT_LENGTH, num(stats.output_bytes));
     headers.insert(header::CONTENT_DISPOSITION, content_disposition(filename));
     headers.insert(
         HeaderName::from_static("x-original-size"),
-        num(original_size as u64),
+        num(stats.input_bytes),
     );
     headers.insert(
         HeaderName::from_static("x-output-size"),
-        num(bytes.len() as u64),
+        num(stats.output_bytes),
     );
     headers.insert(HeaderName::from_static("x-elapsed-ms"), num(elapsed));
     if let Some(v) = verified {
@@ -302,61 +311,104 @@ fn download(
             HeaderValue::from_static(if v { "true" } else { "false" }),
         );
     }
-    (headers, bytes)
+    Ok((headers, body))
 }
 
+/// `map_err` helper: an I/O failure on our side is a 500 with context.
+fn io_err(what: &'static str) -> impl Fn(std::io::Error) -> AppError {
+    move |e| AppError::Internal(format!("{what}: {e}"))
+}
+
+/// Stream the upload to a temp file (413 past [`SQUEEZE_MAX_BYTES`]); returns
+/// the file and its size.
+async fn spool_upload(body: Body, tag: &str) -> Result<(spool::TempPath, u64), AppError> {
+    let input = spool::TempPath::new(tag).map_err(io_err("creating temp file"))?;
+    let size = spool::spool_body(body, input.path(), SQUEEZE_MAX_BYTES).await?;
+    Ok((input, size))
+}
+
+/// Compress the upload. Everything streams through temp files, so memory use
+/// is constant whatever the file size (up to [`SQUEEZE_MAX_BYTES`]).
 async fn squeeze_compress(
     query: Result<Query<NameQuery>, QueryRejection>,
-    body: Result<Bytes, BytesRejection>,
+    body: Body,
 ) -> Result<impl IntoResponse, AppError> {
     let Query(q) = query?;
-    let input = body?;
     let name = sanitize_name(q.name.as_deref().unwrap_or("file"));
+    let (input, _) = spool_upload(body, "in").await?;
 
-    let original_size = input.len();
-    let (output, elapsed, verified) = tokio::task::spawn_blocking(move || {
+    let (output, stats, elapsed, verified) = tokio::task::spawn_blocking(move || {
+        let output = spool::TempPath::new("huf").map_err(io_err("creating temp file"))?;
         let start = Instant::now();
-        let output = squeeze::compress(&input);
+        let src = File::open(input.path()).map_err(io_err("reading upload"))?;
+        let dst = File::create(output.path()).map_err(io_err("creating result file"))?;
+        let stats = squeeze::compress_stream(&mut BufReader::new(src), BufWriter::new(dst))
+            .map_err(io_err("compressing"))?;
         let elapsed = elapsed_ms(start);
-        // Verify outside the timed region: decompress(compress(x)) == x.
-        let verified = squeeze::decompress(&output)
-            .map(|d| d[..] == input[..])
-            .unwrap_or(false);
-        (output, elapsed, verified)
+
+        // Verify outside the timed region: decompress(compress(x)) == x,
+        // streaming both sides.
+        let packed = File::open(output.path()).map_err(io_err("reading result file"))?;
+        let original = File::open(input.path()).map_err(io_err("reading upload"))?;
+        let mut cmp = spool::CompareWriter::new(original);
+        let verified = squeeze::decompress_stream(BufReader::new(packed), &mut cmp).is_ok()
+            && cmp.finish().unwrap_or(false);
+        Ok::<_, AppError>((output, stats, elapsed, verified))
     })
-    .await?;
-    Ok(download(
-        output,
+    .await??;
+    let response = download(
+        output.path(),
         &format!("{name}.huf"),
-        original_size,
+        stats,
         elapsed,
         Some(verified),
-    ))
+    )?;
+    drop(output); // the open response body now owns the file's lifetime
+    Ok(response)
 }
 
+/// Decompress the upload, streaming through temp files like the compressor.
 async fn squeeze_decompress(
     query: Result<Query<NameQuery>, QueryRejection>,
-    body: Result<Bytes, BytesRejection>,
+    body: Body,
 ) -> Result<impl IntoResponse, AppError> {
     let Query(q) = query?;
-    let input = body?;
     let name = sanitize_name(q.name.as_deref().unwrap_or("file"));
+    let (input, uploaded) = spool_upload(body, "in").await?;
 
-    let original_size = input.len();
-    let (output, elapsed) = tokio::task::spawn_blocking(move || {
+    let (output, stats, elapsed) = tokio::task::spawn_blocking(move || {
+        let output = spool::TempPath::new("out").map_err(io_err("creating temp file"))?;
         let start = Instant::now();
-        let output =
-            squeeze::decompress(&input).map_err(|e| AppError::BadRequest(format!("{e:#}")));
-        (output, elapsed_ms(start))
+        let mut src = File::open(input.path()).map_err(io_err("reading upload"))?;
+        let mut magic = [0u8; 4];
+        if src.read_exact(&mut magic).is_err() || &magic != squeeze::huffman::MAGIC {
+            return Err(AppError::BadRequest(
+                "File này không phải file .huf do công cụ Nén tạo ra.".into(),
+            ));
+        }
+        src.rewind().map_err(io_err("reading upload"))?;
+        let dst = File::create(output.path()).map_err(io_err("creating result file"))?;
+        let stats =
+            squeeze::decompress_stream(BufReader::new(src), BufWriter::new(dst)).map_err(|e| {
+                AppError::BadRequest(format!("File .huf bị hỏng hoặc thiếu dữ liệu ({e:#})."))
+            })?;
+        Ok::<_, AppError>((output, stats, elapsed_ms(start)))
     })
-    .await?;
-    Ok(download(
-        output?,
+    .await??;
+    // `x-original-size` is the uploaded size (trailing bytes included).
+    let stats = squeeze::Stats {
+        input_bytes: uploaded,
+        ..stats
+    };
+    let response = download(
+        output.path(),
         &decompressed_name(&name),
-        original_size,
+        stats,
         elapsed,
         None,
-    ))
+    )?;
+    drop(output);
+    Ok(response)
 }
 
 // ---------------------------------------------------------------------------
@@ -930,7 +982,15 @@ mod tests {
         assert!(json_of(resp).await["error"]
             .as_str()
             .unwrap()
-            .contains("magic"));
+            .contains("không phải file .huf"));
+
+        // Right magic, truncated body: a "damaged file" message instead.
+        let mut packed = squeeze::compress(b"some text long enough to need several bytes");
+        packed.truncate(packed.len() - 3);
+        let resp = call(post_raw("/api/squeeze/decompress", packed)).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let err = json_of(resp).await["error"].as_str().unwrap().to_string();
+        assert!(err.contains("bị hỏng"), "{err}");
     }
 
     // --- logs ---

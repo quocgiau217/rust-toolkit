@@ -3,8 +3,8 @@
 //!
 //! Reads one or more log files (or stdin) line by line via a [`BufReader`],
 //! never loading a whole file into memory, and keeps only bounded aggregate
-//! counters. Emits an aligned text report by default, or a JSON object with
-//! `--json`.
+//! counters (IP/path counters are capped, see `loganalyzer::topk`). Emits an
+//! aligned text report by default, or a JSON object with `--json`.
 
 use std::fs::File;
 use std::io::{self, BufReader};
@@ -29,6 +29,12 @@ struct Args {
     /// Log format to parse. `auto` tries combined then common.
     #[arg(long = "format", value_enum, default_value_t = FormatArg::Auto)]
     format: FormatArg,
+
+    /// Distinct IPs/paths counted exactly before switching to bounded,
+    /// approximate counting (memory stays bounded either way).
+    #[arg(long = "max-keys", default_value_t = loganalyzer::topk::DEFAULT_KEY_LIMIT,
+          value_parser = clap::value_parser!(usize))]
+    max_keys: usize,
 
     /// Emit JSON instead of a table.
     #[arg(long = "json")]
@@ -57,7 +63,7 @@ fn main() -> common::Result<()> {
     let args = Args::parse();
     let format: LogFormat = args.format.into();
 
-    let mut analyzer = Analyzer::new(format);
+    let mut analyzer = Analyzer::with_key_limit(format, args.max_keys);
 
     if args.files.is_empty() {
         let stdin = io::stdin();

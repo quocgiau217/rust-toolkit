@@ -67,6 +67,9 @@ Phase 2 follow-ups: all done. Squeeze buttons and keyboard chart columns were fi
 - [x] squeeze: `compress_stream` / `decompress_stream` (two passes, constant memory, ~5 MiB peak on a 36 MB file); the CLI streams, refuses `-o` equal to the input, and deletes a half-written output on error. The single-symbol decoder now consumes one bit per byte so a corrupt header can't make it write forever.
 - [x] `scripts/demo.ps1`: runs its webserver on a free port, no longer kills other `webserver` processes, and stops its server on exit (`-KeepServer` to keep it).
 
+- [x] loganalyzer: IP/path counters are `topk::BoundedCounter` (batched Space-Saving): exact up to `--max-keys` (default 100k) distinct keys, never more than 2× that held; beyond it counts are upper bounds with the max error reported (`top_*_max_error`, text "approximate" note, dashboard "Ước lượng" note). 3M-line log with 2.25M distinct paths: 36 MiB peak vs 387 MiB unbounded.
+- [x] webserver `/api/squeeze/*`: upload spooled to a temp file, codec streams file → file, result streamed back from a self-deleting file (`spool.rs`). 328 MiB upload (over the old 256 MiB cap): ~10 MiB server RSS, round-trip identical, no temp files left. Decompress errors in Vietnamese.
+
 ## Follow-ups (not done)
-- loganalyzer: per-key HashMaps grow with the number of distinct IPs/paths (bounded by cardinality, not by file size).
-- webserver `/api/squeeze/*` still works on in-memory bodies (bounded by the 256 MiB limit).
+- squeeze decode walks the tree bit by bit (~25 MB/s); a table-driven decoder would be several times faster.
+- `/api/logs/analyze` still reads the body into memory (256 MiB cap); it could feed the analyzer straight from the request stream.

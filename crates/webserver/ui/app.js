@@ -715,9 +715,14 @@
       );
     }
 
-    function topTable(title, keyHeader, items) {
+    function topTable(title, keyHeader, items, maxError) {
       items = Array.isArray(items) ? items : [];
       var block = el('div', { 'class': 'card' }, el('h2', { 'class': 'section-title', text: title }));
+      var err = Number(maxError) || 0;
+      if (err > 0) {
+        // Server capped the distinct keys it tracks; counts may be slightly high.
+        block.appendChild(el('p', { 'class': 'top-note', text: 'Ước lượng: log có quá nhiều giá trị khác nhau, mỗi số có thể cao hơn thực tế tối đa ' + fmtNum(err) + '.' }));
+      }
       if (!items.length) {
         block.appendChild(el('p', { 'class': 'empty', text: 'Không có dữ liệu.' }));
         return block;
@@ -764,8 +769,8 @@
       frag.appendChild(hourChart(r.requests_per_hour));
       frag.appendChild(statusBars(r.status_classes));
       frag.appendChild(el('div', { 'class': 'top-grid' },
-        topTable('Top đường dẫn', 'Đường dẫn', r.top_paths),
-        topTable('Top IP', 'IP', r.top_ips),
+        topTable('Top đường dẫn', 'Đường dẫn', r.top_paths, r.top_paths_max_error),
+        topTable('Top IP', 'IP', r.top_ips, r.top_ips_max_error),
         topTable('Top mã HTTP', 'Mã', r.top_status)
       ));
       output.replaceChildren(frag);
