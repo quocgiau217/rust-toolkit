@@ -434,24 +434,50 @@ fn non_blank(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
-fn parse_dim(field: &str, v: &Option<String>) -> Result<Option<u32>, AppError> {
+/// `label` is the field's name as the dashboard shows it ("Rộng", "Cao").
+fn parse_dim(label: &str, v: &Option<String>) -> Result<Option<u32>, AppError> {
     let Some(s) = non_blank(v) else {
         return Ok(None);
     };
     match s.parse::<u32>() {
-        Ok(0) => Err(AppError::BadRequest(format!("{field} must be non-zero"))),
+        Ok(0) => Err(AppError::BadRequest(format!("{label} phải lớn hơn 0."))),
         Ok(n) => Ok(Some(n)),
         Err(_) => Err(AppError::BadRequest(format!(
-            "invalid {field} {s:?} (expected a positive integer)"
+            "{label} \"{s}\" không hợp lệ: cần một số nguyên dương."
         ))),
+    }
+}
+
+/// Vietnamese wording for an imgcli option error, in the dashboard's terms.
+fn option_error_vi(e: &imgcli::OptionError) -> String {
+    use imgcli::{Axis, OptionError as E};
+    match e {
+        E::ResizeFormat(s) => format!("Kích thước \"{s}\" phải có dạng RộngxCao, ví dụ 800x600."),
+        E::ResizeNumber { axis, input } => {
+            let side = match axis {
+                Axis::Width => "chiều rộng",
+                Axis::Height => "chiều cao",
+            };
+            format!("Kích thước \"{input}\" có {side} không phải số nguyên dương.")
+        }
+        E::ResizeZero(s) => format!("Kích thước \"{s}\" phải lớn hơn 0 ở cả hai chiều."),
+        E::CropFormat(s) => {
+            format!(
+                "Vùng cắt \"{s}\" cần đủ 4 số x,y,w,h cách nhau bằng dấu phẩy, ví dụ 0,0,800,600."
+            )
+        }
+        E::CropNumber { value, input } => {
+            format!("Vùng cắt \"{input}\": \"{value}\" không phải số nguyên không âm.")
+        }
+        E::CropZero(s) => format!("Vùng cắt \"{s}\": chiều rộng và chiều cao phải lớn hơn 0."),
     }
 }
 
 /// Validate the option fields into an [`imgcli::Ops`] (before any image work).
 fn build_ops(f: &ImageFields) -> Result<imgcli::Ops, AppError> {
-    let bad = |e: anyhow::Error| AppError::BadRequest(format!("{e:#}"));
-    let width = parse_dim("width", &f.width)?;
-    let height = parse_dim("height", &f.height)?;
+    let bad = |e: imgcli::OptionError| AppError::BadRequest(option_error_vi(&e));
+    let width = parse_dim("Rộng", &f.width)?;
+    let height = parse_dim("Cao", &f.height)?;
     let resize = imgcli::resolve_resize(non_blank(&f.resize), width, height).map_err(bad)?;
     let crop = non_blank(&f.crop)
         .map(imgcli::parse_crop)
@@ -465,14 +491,14 @@ fn build_ops(f: &ImageFields) -> Result<imgcli::Ops, AppError> {
         Some("true" | "1" | "on" | "yes") => true,
         Some(other) => {
             return Err(AppError::BadRequest(format!(
-                "invalid grayscale {other:?} (expected true or false)"
+                "Ảnh xám \"{other}\" không hợp lệ: dùng true hoặc false."
             )))
         }
     };
     let brightness = non_blank(&f.brightness)
         .map(|s| {
             s.parse::<i32>().map_err(|_| {
-                AppError::BadRequest(format!("invalid brightness {s:?} (expected an integer)"))
+                AppError::BadRequest(format!("Độ sáng \"{s}\" không hợp lệ: cần một số nguyên."))
             })
         })
         .transpose()?;
@@ -541,20 +567,32 @@ fn encode_png(img: &DynamicImage) -> Result<Vec<u8>, image::ImageError> {
     }
 }
 
+/// Vietnamese wording for a decode failure.
+fn decode_error_vi(e: &image::ImageError) -> String {
+    match e {
+        image::ImageError::Unsupported(_) => {
+            "Không nhận ra định dạng ảnh. Hỗ trợ PNG, JPEG, GIF, BMP, WebP.".to_string()
+        }
+        image::ImageError::Decoding(_) => format!("File ảnh bị hỏng, không đọc được ({e})."),
+        image::ImageError::Limits(_) => "Ảnh quá lớn để xử lý.".to_string(),
+        _ => format!("Không đọc được ảnh: {e}"),
+    }
+}
+
 /// Decode → apply ops → PNG → data URL. Never panics outward: a panic inside
 /// the image crate becomes a per-file error.
 fn process_image(name: &str, bytes: &[u8], ops: &imgcli::Ops) -> ImageResult {
     let run = || -> Result<ImageResult, String> {
-        let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+        let img = image::load_from_memory(bytes).map_err(|e| decode_error_vi(&e))?;
         let (in_w, in_h) = img.dimensions();
         let out = imgcli::apply(img, ops);
         let (out_w, out_h) = out.dimensions();
         if out_w == 0 || out_h == 0 {
             return Err(format!(
-                "result is empty ({out_w}x{out_h}); is the crop outside the image?"
+                "Kết quả rỗng ({out_w}x{out_h}): vùng cắt nằm ngoài ảnh {in_w}x{in_h}."
             ));
         }
-        let png = encode_png(&out).map_err(|e| e.to_string())?;
+        let png = encode_png(&out).map_err(|e| format!("Không ghi được ảnh PNG: {e}"))?;
         Ok(ImageResult {
             name: name.to_string(),
             ok: true,
@@ -570,7 +608,10 @@ fn process_image(name: &str, bytes: &[u8], ops: &imgcli::Ops) -> ImageResult {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
         Ok(Ok(result)) => result,
         Ok(Err(e)) => ImageResult::failed(name.to_string(), e),
-        Err(_) => ImageResult::failed(name.to_string(), "image processing panicked".to_string()),
+        Err(_) => ImageResult::failed(
+            name.to_string(),
+            "Lỗi nội bộ khi xử lý ảnh này.".to_string(),
+        ),
     }
 }
 
@@ -607,7 +648,7 @@ async fn images_process(
     let ops = build_ops(&fields)?;
     if files.is_empty() {
         return Err(AppError::BadRequest(
-            "no images uploaded (expected one or more `files` fields)".into(),
+            "Chưa có ảnh nào được gửi lên (cần ít nhất một trường `files`).".into(),
         ));
     }
 
@@ -1016,10 +1057,44 @@ mod tests {
         let req = multipart_request(&[Part::File("a.png", &png), Part::Text("crop", "1,2,3")]);
         let resp = call(req).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-        assert!(json_of(resp).await["error"]
-            .as_str()
-            .unwrap()
-            .contains("crop"));
+        let err = json_of(resp).await["error"].as_str().unwrap().to_string();
+        assert!(err.contains("Vùng cắt \"1,2,3\""), "{err}");
+        assert!(!err.contains("--crop"), "CLI wording leaked: {err}");
+    }
+
+    #[tokio::test]
+    async fn images_option_errors_are_vietnamese() {
+        let png = tiny_png(4, 4);
+        for (field, value, needle) in [
+            ("width", "0", "Rộng phải lớn hơn 0"),
+            ("height", "abc", "Cao \"abc\" không hợp lệ"),
+            ("crop", "0,0,x,4", "\"x\" không phải số"),
+            ("crop", "0,0,0,4", "phải lớn hơn 0"),
+            ("resize", "800", "RộngxCao"),
+            ("brightness", "1.5", "Độ sáng"),
+            ("grayscale", "maybe", "Ảnh xám"),
+        ] {
+            let req = multipart_request(&[Part::File("a.png", &png), Part::Text(field, value)]);
+            let resp = call(req).await;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{field}={value}");
+            let err = json_of(resp).await["error"].as_str().unwrap().to_string();
+            assert!(err.contains(needle), "{field}={value}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn images_per_file_errors_are_vietnamese() {
+        let png = tiny_png(4, 4);
+        let req = multipart_request(&[
+            Part::File("junk.bin", b"definitely not an image"),
+            Part::File("a.png", &png),
+            Part::Text("crop", "10,10,2,2"),
+        ]);
+        let json = json_of(call(req).await).await;
+        let junk = json["results"][0]["error"].as_str().unwrap();
+        assert!(junk.contains("Không nhận ra định dạng ảnh"), "{junk}");
+        let outside = json["results"][1]["error"].as_str().unwrap();
+        assert!(outside.contains("vùng cắt nằm ngoài ảnh 4x4"), "{outside}");
     }
 
     #[tokio::test]

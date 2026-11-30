@@ -8,7 +8,7 @@ Navigation index. One line per directory / significant file. Update when you add
 - `docs/SPEC.md` — goals, stack, architecture, data model, DoD.
 - `docs/PLAN.md` — task breakdown + status checklist.
 - `docs/SPEC-dashboard.md` — phase 2: library APIs, HTTP API contract, UI design spec.
-- `scripts/demo.ps1` — runs all five tools on generated sample data (`demo-data/`, gitignored). Saved as UTF-8 with BOM (PowerShell 5.1).
+- `scripts/demo.ps1` — runs all five tools on generated sample data (`demo-data/`, gitignored); its webserver uses a free port and is stopped on exit (`-KeepServer`). Saved as UTF-8 with BOM (PowerShell 5.1).
 - `filemap.md` — this file.
 
 - `crates/common/` — shared lib crate (byte formatting, file discovery, Result alias).
@@ -19,7 +19,7 @@ Navigation index. One line per directory / significant file. Update when you add
 - `crates/squeeze/` — Huffman compress/decompress CLI.
   - `crates/squeeze/src/lib.rs` — library root: `pub mod huffman` + re-exported `compress`/`decompress`.
   - `crates/squeeze/src/main.rs` — clap subcommands (compress/decompress).
-  - `crates/squeeze/src/huffman.rs` — codec: tree build, encode/decode, bit I/O, file format (+ unit tests).
+  - `crates/squeeze/src/huffman.rs` — codec: tree build, streaming `compress_stream`/`decompress_stream` + slice wrappers, bit I/O, file format (+ unit tests).
   - `crates/squeeze/tests/cli.rs` — integration tests that run the real binary (round-trips, bad input).
 - `crates/webserver/` — Axum + SQLite REST API and the web dashboard (http://127.0.0.1:3000/).
   - `crates/webserver/src/main.rs` — startup, DB pool, `/health`, router assembly (`/api` 256 MiB body limit).
@@ -33,4 +33,4 @@ Navigation index. One line per directory / significant file. Update when you add
   - `crates/loganalyzer/src/parser.rs` — access-log line parser (regex).
 - `crates/imgcli/` — batch image processing CLI.
   - `crates/imgcli/src/lib.rs` — `Ops`/`ResizeSpec`, flag parsers, `apply` transform pipeline (+ unit tests).
-  - `crates/imgcli/src/main.rs` — clap args, file discovery, output paths, rayon batch driver.
+  - `crates/imgcli/src/main.rs` — clap args, job planning (output paths keep subfolders, skip own outputs, clash check), rayon batch driver (+ unit tests).

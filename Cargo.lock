@@ -1121,6 +1121,7 @@ dependencies = [
  "common",
  "image",
  "rayon",
+ "thiserror",
 ]
 
 [[package]]

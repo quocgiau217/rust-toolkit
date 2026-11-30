@@ -1,5 +1,9 @@
 //! Self-written Huffman codec (pure Rust, no external compression crates).
 //!
+//! [`compress_stream`] / [`decompress_stream`] work in constant memory:
+//! compression reads the input twice (count, rewind, encode), so files larger
+//! than RAM work. [`compress`] / [`decompress`] are in-memory wrappers.
+//!
 //! # File format (`.huf`)
 //!
 //! All multi-byte integers are **little-endian**. Byte layout, in order:
@@ -38,11 +42,13 @@
 //!   The decoder emits nothing.
 //! - **Single distinct symbol** (one-symbol alphabet): a lone leaf has no natural
 //!   branch, so it is handled explicitly — the encoder assigns it the 1-bit code
-//!   `0`, and the decoder, on seeing a single-leaf tree, simply emits that byte
-//!   `original length` times without consuming the bit stream.
+//!   `0`, and the decoder, on seeing a single-leaf tree, emits that byte once
+//!   per bit read. Consuming the bits (rather than ignoring them) bounds the
+//!   output by the stream size, so a corrupt header can't make it write forever.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use anyhow::{bail, Context, Result};
 
@@ -159,217 +165,319 @@ fn gen_codes(nodes: &[Node], root: Option<usize>) -> Vec<Option<Vec<bool>>> {
     codes
 }
 
-/// Packs individual bits MSB-first into a byte buffer.
-struct BitWriter {
-    out: Vec<u8>,
-    current: u8,
-    filled: u8,
+/// I/O chunk size for both passes and for the bit reader/writer buffers.
+const CHUNK: usize = 64 * 1024;
+
+/// Byte counts reported by the streaming functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    /// Bytes read from the input.
+    pub input_bytes: u64,
+    /// Bytes written to the output.
+    pub output_bytes: u64,
 }
 
-impl BitWriter {
-    fn new() -> Self {
+/// Call `f` on each chunk of `r` until EOF (retrying on `Interrupted`).
+fn for_each_chunk<R: Read>(
+    r: &mut R,
+    mut f: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let n = match r.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        f(&buf[..n])?;
+    }
+}
+
+/// Packs individual bits MSB-first, flushing whole chunks to `W`.
+struct BitWriter<W: Write> {
+    inner: W,
+    buf: Vec<u8>,
+    current: u8,
+    filled: u8,
+    written: u64,
+}
+
+impl<W: Write> BitWriter<W> {
+    fn new(inner: W) -> Self {
         BitWriter {
-            out: Vec::new(),
+            inner,
+            buf: Vec::with_capacity(CHUNK),
             current: 0,
             filled: 0,
+            written: 0,
         }
     }
 
-    fn write_bit(&mut self, bit: bool) {
+    fn write_bit(&mut self, bit: bool) -> io::Result<()> {
         self.current = (self.current << 1) | (bit as u8);
         self.filled += 1;
         if self.filled == 8 {
-            self.out.push(self.current);
+            self.buf.push(self.current);
             self.current = 0;
             self.filled = 0;
+            if self.buf.len() == CHUNK {
+                self.flush_buf()?;
+            }
         }
+        Ok(())
     }
 
-    /// Flush the final partial byte (zero-padded in the low bits) and return bytes.
-    fn finish(mut self) -> Vec<u8> {
+    fn flush_buf(&mut self) -> io::Result<()> {
+        self.inner.write_all(&self.buf)?;
+        self.written += self.buf.len() as u64;
+        self.buf.clear();
+        Ok(())
+    }
+
+    /// Flush the final partial byte (zero-padded in the low bits); returns the
+    /// number of stream bytes written.
+    fn finish(mut self) -> io::Result<u64> {
         if self.filled > 0 {
-            self.current <<= 8 - self.filled;
-            self.out.push(self.current);
+            self.buf.push(self.current << (8 - self.filled));
         }
-        self.out
+        self.flush_buf()?;
+        self.inner.flush()?;
+        Ok(self.written)
     }
 }
 
-/// Reads bits MSB-first from a byte slice.
-struct BitReader<'a> {
-    data: &'a [u8],
+/// Reads bits MSB-first from `R` through a chunk buffer.
+struct BitReader<R: Read> {
+    inner: R,
+    buf: Vec<u8>,
+    len: usize,
     byte_pos: usize,
     bit_pos: u8, // 0..8, counted from the most significant bit
+    consumed: u64,
 }
 
-impl<'a> BitReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
+impl<R: Read> BitReader<R> {
+    fn new(inner: R) -> Self {
         BitReader {
-            data,
+            inner,
+            buf: vec![0u8; CHUNK],
+            len: 0,
             byte_pos: 0,
             bit_pos: 0,
+            consumed: 0,
         }
     }
 
-    fn read_bit(&mut self) -> Option<bool> {
-        if self.byte_pos >= self.data.len() {
-            return None;
+    /// Next bit, `Ok(None)` at end of stream.
+    fn read_bit(&mut self) -> io::Result<Option<bool>> {
+        if self.byte_pos >= self.len {
+            loop {
+                match self.inner.read(&mut self.buf) {
+                    Ok(0) => return Ok(None),
+                    Ok(n) => {
+                        self.len = n;
+                        break;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            self.byte_pos = 0;
+            self.consumed += self.len as u64;
         }
-        let byte = self.data[self.byte_pos];
-        let bit = (byte >> (7 - self.bit_pos)) & 1;
+        let bit = (self.buf[self.byte_pos] >> (7 - self.bit_pos)) & 1;
         self.bit_pos += 1;
         if self.bit_pos == 8 {
             self.bit_pos = 0;
             self.byte_pos += 1;
         }
-        Some(bit == 1)
+        Ok(Some(bit == 1))
+    }
+
+    /// Stream bytes touched so far (a partly read byte counts).
+    fn bytes_used(&self) -> u64 {
+        let unread = (self.len - self.byte_pos) as u64;
+        self.consumed - unread + u64::from(self.bit_pos > 0)
     }
 }
 
-/// Compress `input` into the `.huf` byte format documented at the top of this file.
-pub fn compress(input: &[u8]) -> Vec<u8> {
-    // 1. Count byte frequencies (saturating so a >u32::MAX run can't overflow).
-    let mut counts = [0u32; 256];
-    for &b in input {
-        counts[b as usize] = counts[b as usize].saturating_add(1);
-    }
+/// Compress `input` into `output` in the `.huf` format, in two passes over the
+/// input (count frequencies, rewind, encode) so memory use is constant.
+///
+/// The input is read from its current position to EOF. If it changes between
+/// the two passes the call fails instead of writing a corrupt stream.
+pub fn compress_stream<R: Read + Seek, W: Write>(input: &mut R, output: W) -> io::Result<Stats> {
+    let start = input.stream_position()?;
 
-    // 2. Collect present symbols in ascending byte order (deterministic input to
-    //    the tree builder, matched exactly by the decoder).
+    // Pass 1: count byte frequencies (saturating so a >u32::MAX run can't
+    // overflow; the tree is built from the same capped values we store).
+    let mut counts = [0u32; 256];
+    let mut len: u64 = 0;
+    for_each_chunk(input, |chunk| {
+        len += chunk.len() as u64;
+        for &b in chunk {
+            counts[b as usize] = counts[b as usize].saturating_add(1);
+        }
+        Ok(())
+    })?;
+
+    // Present symbols in ascending byte order (the decoder rebuilds the same
+    // tree from this exact table).
     let symbols: Vec<(u8, u32)> = (0..256)
         .filter(|&i| counts[i] > 0)
         .map(|i| (i as u8, counts[i]))
         .collect();
-
-    // 3. Build tree and derive codes.
     let (nodes, root) = build_tree(&symbols);
     let codes = gen_codes(&nodes, root);
 
-    // 4. Write header.
-    let mut out = Vec::new();
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&(input.len() as u64).to_le_bytes());
-    out.extend_from_slice(&(symbols.len() as u16).to_le_bytes());
+    // Header.
+    let mut header = Vec::with_capacity(14 + 5 * symbols.len());
+    header.extend_from_slice(MAGIC);
+    header.extend_from_slice(&len.to_le_bytes());
+    header.extend_from_slice(&(symbols.len() as u16).to_le_bytes());
     for &(byte, freq) in &symbols {
-        out.push(byte);
-        out.extend_from_slice(&freq.to_le_bytes());
+        header.push(byte);
+        header.extend_from_slice(&freq.to_le_bytes());
     }
+    let mut writer = BitWriter::new(output);
+    writer.inner.write_all(&header)?;
 
-    // 5. Pack the code stream MSB-first.
-    let mut writer = BitWriter::new();
-    for &b in input {
-        let code = codes[b as usize]
-            .as_ref()
-            .expect("every present byte has a code");
-        for &bit in code {
-            writer.write_bit(bit);
+    // Pass 2: rewind and pack the code stream MSB-first.
+    input.seek(SeekFrom::Start(start))?;
+    let changed = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "input changed while compressing",
+        )
+    };
+    let mut seen: u64 = 0;
+    for_each_chunk(input, |chunk| {
+        seen += chunk.len() as u64;
+        if seen > len {
+            return Err(changed());
         }
+        for &b in chunk {
+            let code = codes[b as usize].as_ref().ok_or_else(changed)?;
+            for &bit in code {
+                writer.write_bit(bit)?;
+            }
+        }
+        Ok(())
+    })?;
+    if seen != len {
+        return Err(changed());
     }
-    out.extend_from_slice(&writer.finish());
+
+    let stream = writer.finish()?;
+    Ok(Stats {
+        input_bytes: len,
+        output_bytes: header.len() as u64 + stream,
+    })
+}
+
+/// `read_exact`, turning a short read into a "corrupt HUF1" error.
+fn read_field<R: Read>(r: &mut R, buf: &mut [u8], what: &str) -> Result<()> {
+    match r.read_exact(buf) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            bail!("corrupt HUF1: truncated {what}")
+        }
+        Err(e) => Err(e).context("reading compressed input"),
+    }
+}
+
+/// Decompress a `.huf` stream from `input` into `output`, streaming with
+/// constant memory. Bytes after the end of the code stream are ignored.
+///
+/// Errors on a missing/incorrect magic or a truncated/corrupt stream; output
+/// already written before the error is left to the caller to discard.
+pub fn decompress_stream<R: Read, W: Write>(mut input: R, output: W) -> Result<Stats> {
+    let mut magic = [0u8; 4];
+    match input.read_exact(&mut magic) {
+        Ok(()) if &magic == MAGIC => {}
+        Ok(()) => bail!("not a HUF1-compressed file (bad magic)"),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            bail!("not a HUF1-compressed file (bad magic)")
+        }
+        Err(e) => return Err(e).context("reading compressed input"),
+    }
+
+    let mut b8 = [0u8; 8];
+    read_field(&mut input, &mut b8, "header (length)")?;
+    let orig_len = u64::from_le_bytes(b8);
+    let mut b2 = [0u8; 2];
+    read_field(&mut input, &mut b2, "header (symbol count)")?;
+    let num_symbols = u16::from_le_bytes(b2) as usize;
+    if num_symbols > 256 {
+        bail!("corrupt HUF1: {num_symbols} symbols (at most 256)");
+    }
+
+    let mut symbols: Vec<(u8, u32)> = Vec::with_capacity(num_symbols);
+    let mut entry = [0u8; 5];
+    for _ in 0..num_symbols {
+        read_field(&mut input, &mut entry, "symbol table")?;
+        let freq = u32::from_le_bytes(entry[1..].try_into().unwrap());
+        symbols.push((entry[0], freq));
+    }
+    let header_len = 14 + 5 * num_symbols as u64;
+
+    let mut out = io::BufWriter::with_capacity(CHUNK, output);
+    if orig_len == 0 {
+        out.flush()?;
+        return Ok(Stats {
+            input_bytes: header_len,
+            output_bytes: 0,
+        });
+    }
+
+    let (nodes, root) = build_tree(&symbols);
+    let root = root.context("corrupt HUF1: non-zero length but no symbols")?;
+
+    // Walk the tree bit by bit, emitting a byte at each leaf, until exactly
+    // `orig_len` bytes are out. A single-leaf tree (one-symbol alphabet) costs
+    // one bit per byte too, so a header claiming more bytes than the stream
+    // holds always runs out of bits instead of writing forever.
+    let mut reader = BitReader::new(input);
+    let ended = || anyhow::anyhow!("corrupt HUF1: code stream ended before all bytes decoded");
+    let mut written: u64 = 0;
+    while written < orig_len {
+        let mut cursor = root;
+        let byte = loop {
+            let bit = reader.read_bit()?.ok_or_else(ended)?;
+            if let Node::Internal(left, right) = &nodes[cursor] {
+                cursor = if bit { *right } else { *left };
+            }
+            // A single-leaf root stays put: its one bit is the whole code.
+            if let Node::Leaf(byte) = &nodes[cursor] {
+                break *byte;
+            }
+        };
+        out.write_all(&[byte])?;
+        written += 1;
+    }
+    out.flush()?;
+
+    Ok(Stats {
+        input_bytes: header_len + reader.bytes_used(),
+        output_bytes: written,
+    })
+}
+
+/// Compress `input` into the `.huf` byte format documented at the top of this file.
+pub fn compress(input: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    compress_stream(&mut io::Cursor::new(input), &mut out)
+        .expect("in-memory compression cannot fail");
     out
-}
-
-/// Read a little-endian `u64` at `*pos`, advancing `pos`. Errors if out of range.
-fn read_u64(data: &[u8], pos: &mut usize) -> Result<u64> {
-    let end = *pos + 8;
-    let bytes = data
-        .get(*pos..end)
-        .context("corrupt HUF1: truncated header (length)")?;
-    *pos = end;
-    Ok(u64::from_le_bytes(bytes.try_into().unwrap()))
-}
-
-/// Read a little-endian `u16` at `*pos`, advancing `pos`. Errors if out of range.
-fn read_u16(data: &[u8], pos: &mut usize) -> Result<u16> {
-    let end = *pos + 2;
-    let bytes = data
-        .get(*pos..end)
-        .context("corrupt HUF1: truncated header (symbol count)")?;
-    *pos = end;
-    Ok(u16::from_le_bytes(bytes.try_into().unwrap()))
-}
-
-/// Read a little-endian `u32` at `*pos`, advancing `pos`. Errors if out of range.
-fn read_u32(data: &[u8], pos: &mut usize) -> Result<u32> {
-    let end = *pos + 4;
-    let bytes = data
-        .get(*pos..end)
-        .context("corrupt HUF1: truncated symbol table")?;
-    *pos = end;
-    Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
 }
 
 /// Decompress a `.huf` byte stream back to the exact original bytes.
 ///
 /// Errors on a missing/incorrect magic or a truncated/corrupt stream.
 pub fn decompress(data: &[u8]) -> Result<Vec<u8>> {
-    if data.len() < 4 || &data[..4] != MAGIC {
-        bail!("not a HUF1-compressed file (bad magic)");
-    }
-
-    let mut pos = 4;
-    let orig_len = read_u64(data, &mut pos)?;
-    let num_symbols = read_u16(data, &mut pos)? as usize;
-
-    let mut symbols: Vec<(u8, u32)> = Vec::with_capacity(num_symbols);
-    for _ in 0..num_symbols {
-        let byte = *data
-            .get(pos)
-            .context("corrupt HUF1: truncated symbol table")?;
-        pos += 1;
-        let freq = read_u32(data, &mut pos)?;
-        symbols.push((byte, freq));
-    }
-
-    if orig_len == 0 {
-        return Ok(Vec::new());
-    }
-
-    // Every encoded byte costs at least one bit (the single-symbol case writes
-    // code `0` per byte too), so a valid stream can never claim more bytes than
-    // it has bits. Reject before allocating, so a corrupt/hostile header can't
-    // trigger a huge allocation.
-    let stream_bits = (data.len() - pos) as u64 * 8;
-    if orig_len > stream_bits {
-        bail!(
-            "corrupt HUF1: header claims {orig_len} bytes but stream has only {stream_bits} bits"
-        );
-    }
-    let mut out = Vec::with_capacity(orig_len as usize);
-
-    let (nodes, root) = build_tree(&symbols);
-    let root = root.context("corrupt HUF1: non-zero length but no symbols")?;
-
-    // Single-symbol alphabet: no branch to walk, emit the byte `orig_len` times.
-    if let Node::Leaf(byte) = &nodes[root] {
-        out.resize(orig_len as usize, *byte);
-        return Ok(out);
-    }
-
-    // Walk the tree bit-by-bit, emitting a byte at each leaf, until we have
-    // produced exactly `orig_len` bytes. Trailing padding bits are ignored.
-    let mut reader = BitReader::new(&data[pos..]);
-    let mut cursor = root;
-    while (out.len() as u64) < orig_len {
-        let bit = reader
-            .read_bit()
-            .context("corrupt HUF1: code stream ended before all bytes decoded")?;
-        cursor = match &nodes[cursor] {
-            Node::Internal(left, right) => {
-                if bit {
-                    *right
-                } else {
-                    *left
-                }
-            }
-            Node::Leaf(_) => unreachable!("cursor is reset to an internal root"),
-        };
-        if let Node::Leaf(byte) = &nodes[cursor] {
-            out.push(*byte);
-            cursor = root;
-        }
-    }
-
+    let mut out = Vec::new();
+    decompress_stream(data, &mut out)?;
     Ok(out)
 }
 
@@ -487,6 +595,47 @@ mod tests {
         bogus.push(b'A');
         bogus.extend_from_slice(&5u32.to_le_bytes());
         assert!(decompress(&bogus).is_err());
+    }
+
+    #[test]
+    fn stream_round_trip_matches_in_memory_and_reports_sizes() {
+        // Larger than one I/O chunk so buffer refills are exercised.
+        let mut data = lcg_bytes(5, CHUNK * 3 + 17);
+        data.extend(std::iter::repeat_n(b'e', CHUNK));
+        let mut packed = Vec::new();
+        let stats = compress_stream(&mut io::Cursor::new(&data), &mut packed).unwrap();
+        assert_eq!(packed, compress(&data), "stream and slice APIs must agree");
+        assert_eq!(stats.input_bytes, data.len() as u64);
+        assert_eq!(stats.output_bytes, packed.len() as u64);
+
+        // Trailing bytes after the stream are ignored and not counted.
+        let mut with_tail = packed.clone();
+        with_tail.extend_from_slice(b"TRAILING");
+        let mut restored = Vec::new();
+        let stats = decompress_stream(&with_tail[..], &mut restored).unwrap();
+        assert_eq!(restored, data);
+        assert_eq!(stats.output_bytes, data.len() as u64);
+        assert!(stats.input_bytes <= with_tail.len() as u64);
+        assert!(stats.input_bytes >= packed.len() as u64 - 1);
+    }
+
+    #[test]
+    fn compress_stream_starts_at_current_position() {
+        let mut cur = io::Cursor::new(b"skipHELLO".to_vec());
+        cur.set_position(4);
+        let mut packed = Vec::new();
+        compress_stream(&mut cur, &mut packed).unwrap();
+        assert_eq!(decompress(&packed).unwrap(), b"HELLO");
+    }
+
+    #[test]
+    fn truncated_stream_is_an_error() {
+        let packed = compress(b"some text that needs more than one byte of code");
+        assert!(decompress(&packed[..packed.len() - 2]).is_err());
+        // Single-symbol stream cut short: bits run out, no endless output.
+        let single = compress(&[b'z'; 100]);
+        let err = decompress(&single[..single.len() - 5]).unwrap_err();
+        assert!(err.to_string().contains("ended before"), "{err}");
     }
 
     #[test]

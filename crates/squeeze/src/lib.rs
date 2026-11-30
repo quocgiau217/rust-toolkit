@@ -4,4 +4,4 @@
 
 pub mod huffman;
 
-pub use huffman::{compress, decompress};
+pub use huffman::{compress, compress_stream, decompress, decompress_stream, Stats};

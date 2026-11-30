@@ -3,8 +3,12 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 #
 # Builds release binaries, generates sample data under demo-data\ (gitignored,
-# reused on later runs), runs each tool with timings, and leaves the webserver
-# running at http://127.0.0.1:3000 so you can poke at it.
+# reused on later runs) and runs each tool with timings. The webserver demo
+# runs on a free port of its own (so it never clashes with a dashboard you have
+# open on 3000) and is stopped when the script ends, even on Ctrl+C.
+# Pass -KeepServer to leave it running.
+
+param([switch]$KeepServer)
 
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
@@ -132,12 +136,20 @@ Note "Open the folder: explorer $out"
 
 # ---------------------------------------------------------------------------
 Section "5. webserver - Axum REST API + SQLite"
-Get-Process webserver -ErrorAction SilentlyContinue | Stop-Process -Force
 $db = Join-Path $demo "tasks.db"
 Remove-Item "$db*" -ErrorAction SilentlyContinue
+
+# Ask the OS for a free port so a dashboard already running on 3000 is untouched.
+$probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
+
 $env:DATABASE_URL = "sqlite://" + ($db -replace '\\', '/')
+$env:PORT = "$port"
 $srv = Start-Process -FilePath "$bin\webserver.exe" -WindowStyle Hidden -PassThru
-$base = "http://127.0.0.1:3000"
+Remove-Item Env:PORT, Env:DATABASE_URL
+$base = "http://127.0.0.1:$port"
+
+try {
 
 # PowerShell 5.1 mis-decodes UTF-8 JSON without an explicit charset, so send
 # and read raw UTF-8 bytes ourselves.
@@ -156,7 +168,7 @@ $up = $false
 for ($i = 0; $i -lt 50; $i++) {
     try { Api GET "/health" $null | Out-Null; $up = $true; break } catch { Start-Sleep -Milliseconds 200 }
 }
-if (-not $up) { Write-Host "  server did not start" -ForegroundColor Red; exit 1 }
+if (-not $up) { Write-Host "  server did not start" -ForegroundColor Red; $KeepServer = $false; exit 1 }
 Note "Server up (PID $($srv.Id)). Creating tasks..."
 foreach ($t in "Học Rust cơ bản", "Viết minigrep", "Nén file bằng Huffman", "Phân tích log 400k dòng", "Xử lý ảnh song song") {
     Api POST "/tasks" @{ title = $t } | Out-Null
@@ -167,6 +179,14 @@ Note "GET /tasks :"
 Api GET "/tasks" $null | Format-Table id, title, done, created_at -AutoSize | Out-String | Write-Host
 try { Api GET "/tasks/999" $null | Out-Null } catch { Note ("GET /tasks/999 -> HTTP {0} (expected 404)" -f [int]$_.Exception.Response.StatusCode) }
 
-Write-Host ""
-Write-Host "  Server is still running: $base/tasks" -ForegroundColor Green
-Write-Host "  Stop it with:  Stop-Process -Id $($srv.Id)" -ForegroundColor Green
+} finally {
+    # Runs on normal exit, `exit`, errors and Ctrl+C alike.
+    Write-Host ""
+    if ($KeepServer) {
+        Write-Host "  Server is still running: $base/  (dashboard)" -ForegroundColor Green
+        Write-Host "  Stop it with:  Stop-Process -Id $($srv.Id)" -ForegroundColor Green
+    } else {
+        Stop-Process -Id $srv.Id -ErrorAction SilentlyContinue
+        Note "Demo server stopped. Run with -KeepServer to leave it up, or start the dashboard: cargo run --release -p webserver"
+    }
+}

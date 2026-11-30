@@ -7,7 +7,8 @@
 //! The on-disk format is documented in [`squeeze::huffman`].
 
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -60,17 +61,42 @@ fn default_decompress_out(input: &Path) -> PathBuf {
     }
 }
 
-fn run_compress(input: &Path, out: Option<PathBuf>) -> common::Result<()> {
-    let data =
-        fs::read(input).with_context(|| format!("reading input file {}", input.display()))?;
-    let output = out.unwrap_or_else(|| default_compress_out(input));
-
-    let compressed = squeeze::compress(&data);
-    fs::write(&output, &compressed)
+/// Open `input` for reading and create `output`, refusing to clobber the input.
+fn open_pair(input: &Path, output: &Path) -> common::Result<(File, File)> {
+    let src =
+        File::open(input).with_context(|| format!("reading input file {}", input.display()))?;
+    if let (Ok(a), Ok(b)) = (input.canonicalize(), output.canonicalize()) {
+        if a == b {
+            anyhow::bail!("output {} is the input file", output.display());
+        }
+    }
+    let dst = File::create(output)
         .with_context(|| format!("writing output file {}", output.display()))?;
+    Ok((src, dst))
+}
 
-    let orig = data.len() as u64;
-    let comp = compressed.len() as u64;
+/// Pass `res` through; on error delete the half-written `output` so no corrupt
+/// file is left behind.
+fn or_remove<T>(output: &Path, res: common::Result<T>) -> common::Result<T> {
+    if res.is_err() {
+        let _ = fs::remove_file(output);
+    }
+    res
+}
+
+fn run_compress(input: &Path, out: Option<PathBuf>) -> common::Result<()> {
+    let output = out.unwrap_or_else(|| default_compress_out(input));
+    let (src, dst) = open_pair(input, &output)?;
+
+    // Two streaming passes over the file: memory use stays constant.
+    let stats = or_remove(
+        &output,
+        squeeze::compress_stream(&mut BufReader::new(src), BufWriter::new(dst))
+            .with_context(|| format!("compressing {}", input.display())),
+    )?;
+
+    let orig = stats.input_bytes;
+    let comp = stats.output_bytes;
     // Ratio = compressed / original (lower is better). Guard against empty input.
     let ratio = if orig == 0 {
         0.0
@@ -89,21 +115,21 @@ fn run_compress(input: &Path, out: Option<PathBuf>) -> common::Result<()> {
 }
 
 fn run_decompress(input: &Path, out: Option<PathBuf>) -> common::Result<()> {
-    let data =
-        fs::read(input).with_context(|| format!("reading input file {}", input.display()))?;
     let output = out.unwrap_or_else(|| default_decompress_out(input));
+    let (src, dst) = open_pair(input, &output)?;
 
-    let restored =
-        squeeze::decompress(&data).with_context(|| format!("decompressing {}", input.display()))?;
-    fs::write(&output, &restored)
-        .with_context(|| format!("writing output file {}", output.display()))?;
+    let stats = or_remove(
+        &output,
+        squeeze::decompress_stream(BufReader::new(src), BufWriter::new(dst))
+            .with_context(|| format!("decompressing {}", input.display())),
+    )?;
 
     println!(
         "decompressed {} ({}) -> {} ({})",
         input.display(),
-        common::human_bytes(data.len() as u64),
+        common::human_bytes(stats.input_bytes),
         output.display(),
-        common::human_bytes(restored.len() as u64),
+        common::human_bytes(stats.output_bytes),
     );
     Ok(())
 }

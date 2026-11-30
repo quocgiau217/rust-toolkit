@@ -52,6 +52,8 @@ pub fn apply(img: image::DynamicImage, ops: &Ops) -> image::DynamicImage;   // r
 
 ## HTTP API (task 8)
 All errors are `{"error": "<message>"}` with a 4xx/5xx status (reuse `AppError`). All JSON is UTF-8.
+`/api/images/process` messages (400s and per-file `error`) are Vietnamese, using the dashboard's field labels; the
+API maps the typed `imgcli::OptionError` rather than passing the CLI's English text through.
 
 | Method + path | Request | Response |
 |---|---|---|

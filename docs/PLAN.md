@@ -59,12 +59,14 @@ Endpoints per SPEC-dashboard "HTTP API"; split webserver into modules (tasks, ap
 
 Phase 2 done 2026-11-26: 75 tests pass, clippy clean; all five panels exercised end-to-end in a real browser (light/dark, 375px).
 
-Phase 2 follow-ups (not done):
-- imgcli option errors reach the UI in CLI English wording (e.g. "--crop expects x,y,w,h"); map them to Vietnamese in the API layer.
-- Squeeze panel disables its buttons until a file is chosen; the design rule prefers enabled buttons that respond with an inline hint.
-- Chart columns aren't keyboard-focusable (the "Xem dạng bảng" table is the keyboard alternative).
+Phase 2 follow-ups: all done. Squeeze buttons and keyboard chart columns were fixed in UI v2.
+
+## Phase 3 — clean-up of follow-ups (done 2026-11-30)
+- [x] imgcli: `--out` keeps the subfolder layout of input dirs (`photos/2024/a.png` → `out/2024/a.png`); two inputs that still map to one output are reported, not overwritten; directory walks skip the tool's own `*_out.*` results and anything inside `--out`.
+- [x] `/api/images/process`: option and per-file errors in Vietnamese via typed `imgcli::OptionError` (CLI keeps its English text).
+- [x] squeeze: `compress_stream` / `decompress_stream` (two passes, constant memory, ~5 MiB peak on a 36 MB file); the CLI streams, refuses `-o` equal to the input, and deletes a half-written output on error. The single-symbol decoder now consumes one bit per byte so a corrupt header can't make it write forever.
+- [x] `scripts/demo.ps1`: runs its webserver on a free port, no longer kills other `webserver` processes, and stops its server on exit (`-KeepServer` to keep it).
 
 ## Follow-ups (not done)
-- imgcli: with `--out` + `--recursive`, same-named files from different subdirs overwrite each other; without `--out`, re-running reprocesses `*_out.*` files.
-- squeeze: reads the whole input into memory (two-pass Huffman); a streaming two-pass version would handle files larger than RAM.
 - loganalyzer: per-key HashMaps grow with the number of distinct IPs/paths (bounded by cardinality, not by file size).
+- webserver `/api/squeeze/*` still works on in-memory bodies (bounded by the 256 MiB limit).

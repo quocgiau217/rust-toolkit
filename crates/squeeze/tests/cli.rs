@@ -164,3 +164,20 @@ fn cli_rejects_non_huf_file() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cli_refuses_to_overwrite_its_input() {
+    let dir = temp_dir("same-file");
+    let file = dir.join("data.txt");
+    fs::write(&file, b"keep me intact").unwrap();
+    let output = Command::new(BIN)
+        .arg("compress")
+        .arg(&file)
+        .arg("-o")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "must refuse in == out");
+    assert_eq!(fs::read(&file).unwrap(), b"keep me intact");
+    let _ = fs::remove_dir_all(&dir);
+}

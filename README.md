@@ -26,6 +26,8 @@ Nên dùng `--release`: các phần xử lý nặng (regex, Huffman, resize ản
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 ```
+Server demo chạy trên một cổng trống riêng, không đụng tới dashboard đang mở ở cổng 3000, và tự tắt khi script kết thúc.
+Thêm `-KeepServer` nếu muốn giữ nó chạy tiếp.
 
 ## Yêu cầu
 - Rust stable (cài qua https://rustup.rs). Máy này dùng host `x86_64-pc-windows-gnu`.
@@ -38,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
 ## Build & test
 ```bash
 cargo build                                        # build cả workspace
-cargo test                                         # 54 test
+cargo test                                         # 91 test
 cargo clippy --all-targets -- -D warnings          # lint
 cargo build --release                              # bản tối ưu (nhanh hơn nhiều khi đo hiệu năng)
 ```
@@ -53,6 +55,7 @@ cargo run -p minigrep -- -i "TODO" src/
 # 2) squeeze — nén rồi giải nén
 cargo run -p squeeze -- compress big.txt -o big.huf
 cargo run -p squeeze -- decompress big.huf -o out.txt
+#    nén theo luồng (đọc file 2 lượt), RAM gần như cố định, nên file lớn hơn RAM vẫn nén được
 
 # 3) webserver — chạy API ở http://127.0.0.1:3000
 cargo run -p webserver
@@ -72,6 +75,8 @@ cargo run -p loganalyzer -- access.log --json
 cargo run -p imgcli -- --width 800 --grayscale ./photos -o ./out
 #    thao tác áp theo thứ tự: --resize WxH | --width/--height → --crop x,y,w,h → --grayscale → --brightness N
 #    --recursive để duyệt thư mục con; file hỏng chỉ báo lỗi, không dừng cả lô
+#    với -o, cấu trúc thư mục con được giữ nguyên (photos/2024/a.png -> out/2024/a.png), không ghi đè file trùng tên
+#    không có -o: ghi cạnh ảnh gốc thành *_out.*; chạy lại sẽ không xử lý lại các file *_out đó
 ```
 
 Chi tiết thiết kế xem `docs/SPEC.md`; kế hoạch xem `docs/PLAN.md`.

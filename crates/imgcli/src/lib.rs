@@ -4,7 +4,6 @@
 //! `resize` → `crop` → `grayscale` → `brightness`. The parse/resolve helpers
 //! turn CLI-style strings (`"800x600"`, `"x,y,w,h"`) into an [`Ops`].
 
-use anyhow::{anyhow, Context};
 use image::{imageops::FilterType, DynamicImage, GenericImageView};
 
 /// How a resize should be computed.
@@ -27,39 +26,76 @@ pub struct Ops {
     pub brightness: Option<i32>,
 }
 
+/// Why an option string was rejected. `Display` is the CLI (English) wording;
+/// callers with another audience (the web API) match on the variant instead
+/// of parsing the message.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OptionError {
+    #[error("--resize expects WxH (e.g. 800x600), got {0:?}")]
+    ResizeFormat(String),
+    #[error("invalid {axis} in --resize {input:?}")]
+    ResizeNumber { axis: Axis, input: String },
+    #[error("--resize dimensions must be non-zero, got {0:?}")]
+    ResizeZero(String),
+    #[error("--crop expects x,y,w,h (4 values), got {0:?}")]
+    CropFormat(String),
+    #[error("invalid number {value:?} in --crop {input:?}")]
+    CropNumber { value: String, input: String },
+    #[error("--crop width/height must be non-zero, got {0:?}")]
+    CropZero(String),
+}
+
+/// Which side of a `WxH` value was bad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    Width,
+    Height,
+}
+
+impl std::fmt::Display for Axis {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Axis::Width => "width",
+            Axis::Height => "height",
+        })
+    }
+}
+
 /// Parse a `WxH` string (e.g. `"800x600"`) into a `(width, height)` pair.
-pub fn parse_resize(s: &str) -> anyhow::Result<(u32, u32)> {
+pub fn parse_resize(s: &str) -> Result<(u32, u32), OptionError> {
     let (w, h) = s
         .split_once(['x', 'X'])
-        .ok_or_else(|| anyhow!("--resize expects WxH (e.g. 800x600), got {s:?}"))?;
-    let w: u32 = w
-        .trim()
-        .parse()
-        .with_context(|| format!("invalid width in --resize {s:?}"))?;
-    let h: u32 = h
-        .trim()
-        .parse()
-        .with_context(|| format!("invalid height in --resize {s:?}"))?;
+        .ok_or_else(|| OptionError::ResizeFormat(s.to_string()))?;
+    let num = |v: &str, axis| {
+        v.trim()
+            .parse::<u32>()
+            .map_err(|_| OptionError::ResizeNumber {
+                axis,
+                input: s.to_string(),
+            })
+    };
+    let (w, h) = (num(w, Axis::Width)?, num(h, Axis::Height)?);
     if w == 0 || h == 0 {
-        return Err(anyhow!("--resize dimensions must be non-zero, got {s:?}"));
+        return Err(OptionError::ResizeZero(s.to_string()));
     }
     Ok((w, h))
 }
 
 /// Parse a `x,y,w,h` crop string into a 4-tuple.
-pub fn parse_crop(s: &str) -> anyhow::Result<(u32, u32, u32, u32)> {
+pub fn parse_crop(s: &str) -> Result<(u32, u32, u32, u32), OptionError> {
     let parts: Vec<&str> = s.split(',').map(str::trim).collect();
     if parts.len() != 4 {
-        return Err(anyhow!("--crop expects x,y,w,h (4 values), got {s:?}"));
+        return Err(OptionError::CropFormat(s.to_string()));
     }
     let mut vals = [0u32; 4];
     for (i, p) in parts.iter().enumerate() {
-        vals[i] = p
-            .parse()
-            .with_context(|| format!("invalid number {p:?} in --crop {s:?}"))?;
+        vals[i] = p.parse().map_err(|_| OptionError::CropNumber {
+            value: p.to_string(),
+            input: s.to_string(),
+        })?;
     }
     if vals[2] == 0 || vals[3] == 0 {
-        return Err(anyhow!("--crop width/height must be non-zero, got {s:?}"));
+        return Err(OptionError::CropZero(s.to_string()));
     }
     Ok((vals[0], vals[1], vals[2], vals[3]))
 }
@@ -72,7 +108,7 @@ pub fn resolve_resize(
     resize: Option<&str>,
     width: Option<u32>,
     height: Option<u32>,
-) -> anyhow::Result<Option<ResizeSpec>> {
+) -> Result<Option<ResizeSpec>, OptionError> {
     if let Some(r) = resize {
         let (w, h) = parse_resize(r)?;
         return Ok(Some(ResizeSpec::Exact(w, h)));
@@ -134,6 +170,34 @@ mod tests {
         assert!(parse_resize("800").is_err());
         assert!(parse_resize("0x10").is_err());
         assert!(parse_resize("axb").is_err());
+    }
+
+    #[test]
+    fn errors_are_typed() {
+        assert_eq!(
+            parse_resize("800"),
+            Err(OptionError::ResizeFormat("800".into()))
+        );
+        assert!(matches!(
+            parse_resize("10xq"),
+            Err(OptionError::ResizeNumber {
+                axis: Axis::Height,
+                ..
+            })
+        ));
+        assert_eq!(
+            parse_crop("1,2,0,4"),
+            Err(OptionError::CropZero("1,2,0,4".into()))
+        );
+        assert!(matches!(
+            parse_crop("1,b,3,4"),
+            Err(OptionError::CropNumber { value, .. }) if value == "b"
+        ));
+        // The CLI wording is unchanged.
+        assert_eq!(
+            parse_crop("1,2,3").unwrap_err().to_string(),
+            "--crop expects x,y,w,h (4 values), got \"1,2,3\""
+        );
     }
 
     #[test]
