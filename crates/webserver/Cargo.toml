@@ -24,6 +24,7 @@ thiserror = { workspace = true }
 image = { workspace = true }
 rayon = { workspace = true }
 base64 = "0.22"
+zip = { workspace = true }
 
 [dev-dependencies]
 # `ServiceExt::oneshot` for driving the router in tests (already in the tree via axum).

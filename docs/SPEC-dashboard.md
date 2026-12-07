@@ -1,5 +1,15 @@
 # SPEC — Phase 2: web dashboard
 
+## Current visual design — warm workspace (2026-12-01)
+
+This visual refresh supersedes the older visual tokens and UI v2 appearance below; HTTP contracts and tool behavior stay unchanged.
+- Warm off-white workspace (`#f7f7f2`), forest-charcoal sidebar (`#202c25`), restrained per-tool accents (terracotta for search), flat page titles and quieter cards.
+- Desktop: tool controls on the left, results and contextual guidance on the right. Below 1060px these stack; below 760px navigation becomes a horizontally scrollable top strip. Tasks use a single-column layout.
+- Existing input IDs and API contracts are preserved. Empty states explain each tool; search examples fill the regex field without executing it. Upload hints describe actual backend limits and supported formats.
+- Theme button cycles system / light / dark, persists the preference in localStorage when available, and tracks OS changes in system mode. No external fonts, CDNs or frontend build dependencies.
+- Keyboard navigation, visible focus, reduced-motion support, labelled controls and chart table alternatives remain. A skip link jumps to the workspace.
+- Development preview: `scripts/preview-ui.cjs` serves saved UI files and proxies to a separately running local backend. `scripts/test-ui.cjs` exercises real API workflows and responsive/theme behavior using Playwright and Chrome against a disposable backend.
+
 A browser UI for all five tools, served by `webserver` at `http://127.0.0.1:3000/`.
 Approved design: the interactive mockup shown to the user on 2026-11-26 (sidebar + five panels).
 Phase 1 behavior (CLIs, `/health`, `/tasks`) must keep working unchanged.
@@ -11,7 +21,13 @@ Phase 1 behavior (CLIs, `/health`, `/tasks`) must keep working unchanged.
 - UI is three static files in `crates/webserver/ui/` (`index.html`, `style.css`, `app.js`), embedded with
   `include_str!` so the binary is self-contained. Vanilla JS, no build step, **no external CDN/fonts** (offline tool).
 - CPU-heavy work runs in `tokio::task::spawn_blocking`. Image batches parallelize with `rayon` inside that.
-- Server binds `127.0.0.1` only. `/api/*` body limit: 256 MiB, except `/api/squeeze/*`, which streams the upload to a temp file, codes file → file and streams the result back (constant memory; 4 GiB cap, 413 beyond; temp files removed when the download ends).
+- Server still binds `127.0.0.1` only. Optional `TOOLKIT_TOKEN` (32+ printable ASCII characters) enables a bearer-token gate; `TOOLKIT_ROOT` confines search paths. Requests are rate-limited (120/minute) and CPU work is bounded to four concurrent tasks. This is a local/internal guardrail, not a complete multi-user identity system; add accounts, CSRF protections and TLS before wider deployment. Non-squeeze API bodies are capped at 256 MiB. Squeeze streams uploads to a temp file, processes file → file and streams the result back (4 GiB cap; temp files are removed when dropped).
+- Log analysis streams each request body into a temporary file (up to 256 MiB), then parses it line-by-line with a 64 KiB reader buffer. It does not retain the complete uploaded log in memory.
+- Image processing/archive: at most 100 files, 32 MiB per file and 128 MiB total uploaded bytes. PNG/JPEG/WebP output, JPEG quality, presets and before/after slider are available. ZIP output uses safe unique names; invalid images are skipped, and an all-invalid batch returns 400.
+- Browser history stores up to 15 compact jobs per tool in IndexedDB (compression artifacts, processed image data and reports); source uploads are not retained by default. Search filters/configuration are kept locally and reports export to JSON/CSV.
+- Project search can build a background incremental index (2-second polling, common source/document extensions, 4 MiB/file, 256 MiB/100,000-file caps per project, at most two roots); it skips `.git`, `target`, `node_modules`, `vendor` and `dist`, and supports text, subsequence fuzzy search and Rust declaration/JSON key search. File edits are detected by modification time and size.
+- Image diagnostics report average luminance and Laplacian sharpness heuristics (warnings only, not a medical/AI restoration claim). Denoise is a mild blur, white balance uses gray-world channel correction, and JPEG EXIF orientation is normalized before pixel transforms. Re-encoding strips metadata by default; JPEG EXIF can be explicitly retained with orientation reset to 1. PNG/WebP output always strips metadata.
+- Long dashboard operations show upload progress and can be cancelled. Cancellation is cooperative after upload; file/line loops stop at their next cancellation check.
 
 ## Library APIs (task 7)
 `minigrep` (`crates/minigrep/src/lib.rs`):
@@ -23,8 +39,11 @@ pub fn find_spans(re: &Regex, line: &str) -> Vec<(usize, usize)>;          // by
 /// Returns Ok(None) for a skipped binary file, else Ok(Some(selected_count)).
 pub fn search_file(path: &Path, re: &Regex, invert: bool,
                    on_line: impl FnMut(usize, &str, &[(usize, usize)])) -> std::io::Result<Option<u64>>;
-pub struct SearchOptions { pub ignore_case: bool, pub invert: bool, pub include_hidden: bool, pub max_matches: usize }
-pub struct LineMatch { pub path: PathBuf, pub line_no: usize, pub text: String, pub spans: Vec<(usize, usize)> }
+pub struct SearchOptions { pub ignore_case: bool, pub invert: bool, pub include_hidden: bool, pub max_matches: usize,
+                           pub include_globs: Vec<String>, pub exclude_globs: Vec<String>,
+                           pub context_before: usize, pub context_after: usize }
+pub struct LineMatch { pub path: PathBuf, pub line_no: usize, pub text: String, pub spans: Vec<(usize, usize)>,
+                       pub before: Vec<ContextLine>, pub after: Vec<ContextLine> }
 pub struct SearchSummary { pub matches: Vec<LineMatch>, pub files_scanned: usize, pub files_matched: usize,
                            pub total_matches: u64, pub truncated: bool, pub errors: Vec<String> }
 /// Collects up to max_matches lines but keeps counting total_matches past the cap.
@@ -44,11 +63,13 @@ pub fn render_text(report: &Report) -> String;
 `imgcli`:
 ```rust
 pub enum ResizeSpec { Exact(u32,u32), Width(u32), Height(u32) }
-pub struct Ops { pub resize: Option<ResizeSpec>, pub crop: Option<(u32,u32,u32,u32)>, pub grayscale: bool, pub brightness: Option<i32> }
+pub struct Ops { pub resize: Option<ResizeSpec>, pub crop: Option<(u32,u32,u32,u32)>, pub grayscale: bool,
+                 pub brightness: Option<i32>, pub contrast: Option<i32>, pub rotate: Option<u16>,
+                 pub flip_horizontal: bool, pub flip_vertical: bool, pub sharpen: bool }
 pub fn parse_resize(s: &str) -> anyhow::Result<(u32,u32)>;
 pub fn parse_crop(s: &str) -> anyhow::Result<(u32,u32,u32,u32)>;
 pub fn resolve_resize(resize: Option<&str>, width: Option<u32>, height: Option<u32>) -> anyhow::Result<Option<ResizeSpec>>;
-pub fn apply(img: image::DynamicImage, ops: &Ops) -> image::DynamicImage;   // resize -> crop -> grayscale -> brightness
+pub fn apply(img: image::DynamicImage, ops: &Ops) -> image::DynamicImage;   // resize -> crop -> color -> rotate/flip -> mild unsharp mask
 ```
 
 ## HTTP API (task 8)
@@ -59,17 +80,23 @@ API maps the typed `imgcli::OptionError` rather than passing the CLI's English t
 | Method + path | Request | Response |
 |---|---|---|
 | `GET /` , `/style.css`, `/app.js` | — | embedded UI files, correct `content-type`, `cache-control: no-cache` |
-| `POST /api/grep` | JSON `{pattern, path=".", ignore_case=false, invert=false, hidden=false, max_matches=500}` | `{files_scanned, files_matched, total_matches, truncated, elapsed_ms, errors:[str], matches:[{path, line, segments:[{t:str, m:bool}]}]}` |
+| `POST /api/grep` | JSON `{pattern, path=".", ignore_case=false, invert=false, hidden=false, max_matches=500, include_globs=[], exclude_globs=[], context_before=0, context_after=0}` | `{files_scanned, files_matched, total_matches, truncated, elapsed_ms, errors:[str], matches:[{path, line, segments:[{t:str, m:bool}], before:[{line,text}], after:[{line,text}]}]}` |
+| `POST /api/index/build` | JSON `{root, extensions=[]}` | Initial background index status; defaults to common code/document extensions |
+| `GET /api/index/status?root=<path>` | — | Root, state, indexed file/byte/symbol counts, generation and last scan duration |
+| `POST /api/index/search` | JSON `{root, query, mode="text|fuzzy|symbols", limit=100}` | Index status plus ranked `{path,line,text,score,kind,symbol}` hits; starts indexing automatically on first use |
 | `POST /api/squeeze/compress?name=<file>` | raw file bytes | raw `.huf` bytes; headers `x-original-size`, `x-output-size`, `x-elapsed-ms`, `x-verified: true/false` (decompress(compress(x)) == x), `content-disposition: attachment; filename="<name>.huf"` |
 | `POST /api/squeeze/decompress?name=<file>` | raw `.huf` bytes | raw original bytes; same headers (no x-verified); filename = name minus `.huf` (else `+ .out`); bad magic or damaged stream → 400 with a Vietnamese message |
-| `POST /api/logs/analyze?top=10&format=auto` | raw log bytes | `{report: <loganalyzer Report>, elapsed_ms, input_bytes}` |
-| `POST /api/images/process` | `multipart/form-data`: `files` (repeated), optional text fields `resize` ("WxH"), `width`, `height`, `crop` ("x,y,w,h"), `grayscale` ("true"), `brightness` (int) | `{elapsed_ms, ok, failed, results:[{name, ok, error?, in_w, in_h, out_w, out_h, out_bytes, data_url}]}`; output always PNG, `data_url` = `data:image/png;base64,...` |
+| `POST /api/logs/analyze?top=10&format=auto&from=YYYY-MM-DD&to=YYYY-MM-DD` | raw log bytes | `{report: <loganalyzer Report>, elapsed_ms, input_bytes, filtered_lines, from, to}` |
+| `POST /api/logs/compare` | multipart `baseline`, `current`, optional `format`, `top` | Request/byte/error-rate deltas, top path changes and anomaly alerts |
+| `POST /api/images/process` | `multipart/form-data`: `files` (repeated), optional resize/crop/color/rotate/flip/sharpen/denoise/white_balance/auto_orient/keep_metadata fields, `output_format=png|jpeg|webp`, `quality=1..100` | `{elapsed_ms, ok, failed, format, results:[{name, ok, error?, in_w, in_h, out_w, out_h, out_bytes, format, quality, data_url}]}` |
+| `POST /api/images/archive` | Same multipart fields and limits as image processing | Processed files in a ZIP attachment using the selected output format; failures skipped; at least one successful image required |
 
 Rules:
 - grep `segments` split each line into plain/hit runs so the browser never handles byte offsets. Lines longer than
   400 chars are cut at a char boundary and end with `…`. A missing path or invalid regex → 400. `path` is resolved
   against the server's working directory; paths in the response are shown as the tool prints them.
 - elapsed_ms measures only the tool work (not upload). One bad image never fails the whole request.
+- Search glob patterns use comma-separated inputs in the dashboard; a pattern without `/` matches the basename, and a path pattern matches the displayed relative path. Context is clamped to 0–5 lines per side.
 
 ## UI design (task 9) — implement exactly
 Language: Vietnamese. Copy: sentence case, no "!", no "vui lòng", buttons verb-first.

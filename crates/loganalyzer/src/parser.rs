@@ -51,6 +51,33 @@ impl LogEntry {
     pub fn hour_bucket(&self) -> String {
         hour_from_timestamp(&self.timestamp).unwrap_or_else(|| "unknown".to_string())
     }
+
+    /// Calendar date as an ISO `YYYY-MM-DD` key for range filtering.
+    pub fn date_bucket(&self) -> Option<String> {
+        let date = self.timestamp.split_once(':')?.0;
+        let mut parts = date.split('/');
+        let day = parts.next()?.parse::<u8>().ok()?;
+        let month = match parts.next()? {
+            "Jan" => 1,
+            "Feb" => 2,
+            "Mar" => 3,
+            "Apr" => 4,
+            "May" => 5,
+            "Jun" => 6,
+            "Jul" => 7,
+            "Aug" => 8,
+            "Sep" => 9,
+            "Oct" => 10,
+            "Nov" => 11,
+            "Dec" => 12,
+            _ => return None,
+        };
+        let year = parts.next()?.parse::<u16>().ok()?;
+        if parts.next().is_some() || !(1..=31).contains(&day) || year == 0 {
+            return None;
+        }
+        Some(format!("{year:04}-{month:02}-{day:02}"))
+    }
 }
 
 /// Extract the two-digit hour that follows the first colon in a CLF timestamp.
@@ -183,5 +210,14 @@ mod tests {
             bytes: 1,
         };
         assert_eq!(e.hour_bucket(), "unknown");
+    }
+
+    #[test]
+    fn date_bucket_normalizes_apache_month_names() {
+        let entry = parse_line(COMMON, LogFormat::Common).unwrap();
+        assert_eq!(entry.date_bucket().as_deref(), Some("2000-10-10"));
+        let mut invalid = entry;
+        invalid.timestamp = "99/Bad/2000:13:00:00 +0000".into();
+        assert_eq!(invalid.date_bucket(), None);
     }
 }

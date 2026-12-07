@@ -12,13 +12,18 @@
 
 mod api;
 mod error;
+mod indexer;
+mod security;
 mod spool;
 mod tasks;
 mod ui;
 
-use axum::{extract::DefaultBodyLimit, response::IntoResponse, routing::get, Json, Router};
+use axum::{
+    extract::DefaultBodyLimit, middleware, response::IntoResponse, routing::get, Extension, Json,
+    Router,
+};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 /// Maximum request body accepted by the `/api/*` routes (256 MiB).
 const API_BODY_LIMIT: usize = 256 * 1024 * 1024;
@@ -27,6 +32,7 @@ const API_BODY_LIMIT: usize = 256 * 1024 * 1024;
 #[derive(Clone)]
 struct AppState {
     pool: SqlitePool,
+    index: Arc<indexer::IndexService>,
 }
 
 async fn health() -> impl IntoResponse {
@@ -34,7 +40,12 @@ async fn health() -> impl IntoResponse {
 }
 
 /// Build the router with all routes wired to shared state.
+#[cfg(test)]
 fn app(state: AppState) -> Router {
+    app_with_security(state, Arc::new(security::Security::default()))
+}
+
+fn app_with_security(state: AppState, security: Arc<security::Security>) -> Router {
     Router::new()
         .route("/health", get(health))
         .merge(tasks::routes())
@@ -44,6 +55,8 @@ fn app(state: AppState) -> Router {
             api::routes().layer(DefaultBodyLimit::max(API_BODY_LIMIT)),
         )
         .with_state(state)
+        .layer(Extension(security.clone()))
+        .layer(middleware::from_fn_with_state(security, security::guard))
 }
 
 /// Open (creating if needed) the SQLite pool for the given database URL.
@@ -58,6 +71,7 @@ async fn make_pool(database_url: &str) -> anyhow::Result<SqlitePool> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let security = Arc::new(security::Security::from_env()?);
     let database_url =
         std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://tasks.db".to_string());
 
@@ -80,7 +94,17 @@ async fn main() -> anyhow::Result<()> {
     };
     println!("webserver listening on http://127.0.0.1:{port} (db: {database_url})");
 
-    axum::serve(listener, app(AppState { pool })).await?;
+    axum::serve(
+        listener,
+        app_with_security(
+            AppState {
+                pool,
+                index: Arc::new(indexer::IndexService::default()),
+            },
+            security,
+        ),
+    )
+    .await?;
     Ok(())
 }
 
@@ -136,6 +160,7 @@ mod test_support {
     pub async fn test_app() -> Router {
         app(AppState {
             pool: mem_pool().await,
+            index: Arc::new(indexer::IndexService::default()),
         })
     }
 }
@@ -174,5 +199,11 @@ mod startup_tests {
         let err = bind(port).await.unwrap_err().to_string();
         assert!(err.contains(&format!("Cổng {port} đang được")), "{err}");
         assert!(err.contains(&format!("PORT={}", port + 1)), "{err}");
+    }
+
+    #[tokio::test]
+    async fn server_binds_only_to_loopback() {
+        let listener = bind(0).await.unwrap();
+        assert!(listener.local_addr().unwrap().ip().is_loopback());
     }
 }

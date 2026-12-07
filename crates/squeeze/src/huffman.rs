@@ -49,6 +49,7 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 use anyhow::{bail, Context, Result};
 
@@ -134,31 +135,48 @@ fn build_tree(symbols: &[(u8, u32)]) -> (Vec<Node>, Option<usize>) {
     (nodes, root)
 }
 
+/// A Huffman code: the low `len` bits of `bits`, sent MSB-first. `len == 0`
+/// means the byte does not occur.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Code {
+    bits: u64,
+    len: u8,
+}
+
 /// Derive per-byte codes by walking the tree (left = `0`, right = `1`).
 ///
 /// A single-leaf tree (one distinct symbol) is given the explicit 1-bit code `0`.
-fn gen_codes(nodes: &[Node], root: Option<usize>) -> Vec<Option<Vec<bool>>> {
-    let mut codes: Vec<Option<Vec<bool>>> = vec![None; 256];
+///
+/// Codes fit in 64 bits: a leaf at depth `d` needs a total frequency of at
+/// least Fibonacci(d + 2), and the total is below 256 × 2³² < Fib(61), so
+/// `d ≤ 58`.
+fn gen_codes(nodes: &[Node], root: Option<usize>) -> [Code; 256] {
+    let mut codes = [Code::default(); 256];
     let Some(root) = root else {
         return codes;
     };
 
     // Iterative DFS carrying the path of bits from the root to each node.
-    let mut stack: Vec<(usize, Vec<bool>)> = vec![(root, Vec::new())];
+    let mut stack: Vec<(usize, Code)> = vec![(root, Code::default())];
     while let Some((idx, path)) = stack.pop() {
         match &nodes[idx] {
             Node::Leaf(byte) => {
                 // An empty path only happens for a single-leaf tree; give it `0`.
-                let code = if path.is_empty() { vec![false] } else { path };
-                codes[*byte as usize] = Some(code);
+                let code = if path.len == 0 {
+                    Code { bits: 0, len: 1 }
+                } else {
+                    path
+                };
+                codes[*byte as usize] = code;
             }
             Node::Internal(left, right) => {
-                let mut left_path = path.clone();
-                left_path.push(false);
-                let mut right_path = path;
-                right_path.push(true);
-                stack.push((*left, left_path));
-                stack.push((*right, right_path));
+                assert!(path.len < 64, "Huffman code longer than 64 bits");
+                let next = |bit: u64| Code {
+                    bits: (path.bits << 1) | bit,
+                    len: path.len + 1,
+                };
+                stack.push((*left, next(0)));
+                stack.push((*right, next(1)));
             }
         }
     }
@@ -167,6 +185,9 @@ fn gen_codes(nodes: &[Node], root: Option<usize>) -> Vec<Option<Vec<bool>>> {
 
 /// I/O chunk size for both passes and for the bit reader/writer buffers.
 const CHUNK: usize = 64 * 1024;
+
+/// Bits looked up at once by the decoder's table (4096 entries).
+const TABLE_BITS: u32 = 12;
 
 /// Byte counts reported by the streaming functions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,12 +215,13 @@ fn for_each_chunk<R: Read>(
     }
 }
 
-/// Packs individual bits MSB-first, flushing whole chunks to `W`.
+/// Packs whole codes MSB-first through a 128-bit accumulator, flushing
+/// complete chunks to `W`.
 struct BitWriter<W: Write> {
     inner: W,
     buf: Vec<u8>,
-    current: u8,
-    filled: u8,
+    acc: u128,
+    nbits: u32, // pending bits in the low end of `acc` (< 8 between calls)
     written: u64,
 }
 
@@ -207,23 +229,24 @@ impl<W: Write> BitWriter<W> {
     fn new(inner: W) -> Self {
         BitWriter {
             inner,
-            buf: Vec::with_capacity(CHUNK),
-            current: 0,
-            filled: 0,
+            buf: Vec::with_capacity(CHUNK + 16),
+            acc: 0,
+            nbits: 0,
             written: 0,
         }
     }
 
-    fn write_bit(&mut self, bit: bool) -> io::Result<()> {
-        self.current = (self.current << 1) | (bit as u8);
-        self.filled += 1;
-        if self.filled == 8 {
-            self.buf.push(self.current);
-            self.current = 0;
-            self.filled = 0;
-            if self.buf.len() == CHUNK {
-                self.flush_buf()?;
-            }
+    /// Append one code (≤ 64 bits; with < 8 pending this never overflows).
+    #[inline]
+    fn put(&mut self, code: Code) -> io::Result<()> {
+        self.acc = (self.acc << code.len) | u128::from(code.bits);
+        self.nbits += u32::from(code.len);
+        while self.nbits >= 8 {
+            self.nbits -= 8;
+            self.buf.push((self.acc >> self.nbits) as u8);
+        }
+        if self.buf.len() >= CHUNK {
+            self.flush_buf()?;
         }
         Ok(())
     }
@@ -238,8 +261,8 @@ impl<W: Write> BitWriter<W> {
     /// Flush the final partial byte (zero-padded in the low bits); returns the
     /// number of stream bytes written.
     fn finish(mut self) -> io::Result<u64> {
-        if self.filled > 0 {
-            self.buf.push(self.current << (8 - self.filled));
+        if self.nbits > 0 {
+            self.buf.push((self.acc << (8 - self.nbits)) as u8);
         }
         self.flush_buf()?;
         self.inner.flush()?;
@@ -247,14 +270,16 @@ impl<W: Write> BitWriter<W> {
     }
 }
 
-/// Reads bits MSB-first from `R` through a chunk buffer.
+/// Reads bits MSB-first from `R` through a chunk buffer and a 64-bit
+/// accumulator, so the decoder can peek several bits at once.
 struct BitReader<R: Read> {
     inner: R,
     buf: Vec<u8>,
     len: usize,
-    byte_pos: usize,
-    bit_pos: u8, // 0..8, counted from the most significant bit
-    consumed: u64,
+    pos: usize,
+    acc: u64,
+    nbits: u32,  // valid bits in the low end of `acc`
+    pulled: u64, // stream bytes moved into `acc` so far
 }
 
 impl<R: Read> BitReader<R> {
@@ -263,43 +288,98 @@ impl<R: Read> BitReader<R> {
             inner,
             buf: vec![0u8; CHUNK],
             len: 0,
-            byte_pos: 0,
-            bit_pos: 0,
-            consumed: 0,
+            pos: 0,
+            acc: 0,
+            nbits: 0,
+            pulled: 0,
         }
     }
 
-    /// Next bit, `Ok(None)` at end of stream.
-    fn read_bit(&mut self) -> io::Result<Option<bool>> {
-        if self.byte_pos >= self.len {
-            loop {
+    /// Top up `acc` to at least 57 bits, or as many as the stream has left.
+    #[inline]
+    fn refill(&mut self) -> io::Result<()> {
+        while self.nbits <= 56 {
+            if self.pos == self.len {
                 match self.inner.read(&mut self.buf) {
-                    Ok(0) => return Ok(None),
+                    Ok(0) => return Ok(()),
                     Ok(n) => {
                         self.len = n;
-                        break;
+                        self.pos = 0;
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => return Err(e),
                 }
             }
-            self.byte_pos = 0;
-            self.consumed += self.len as u64;
+            self.acc = (self.acc << 8) | u64::from(self.buf[self.pos]);
+            self.pos += 1;
+            self.nbits += 8;
+            self.pulled += 1;
         }
-        let bit = (self.buf[self.byte_pos] >> (7 - self.bit_pos)) & 1;
-        self.bit_pos += 1;
-        if self.bit_pos == 8 {
-            self.bit_pos = 0;
-            self.byte_pos += 1;
-        }
-        Ok(Some(bit == 1))
+        Ok(())
+    }
+
+    /// The next `k` bits (zero-padded past the end of the stream).
+    #[inline]
+    fn peek(&self, k: u32) -> usize {
+        let mask = (1u64 << k) - 1;
+        let v = if self.nbits >= k {
+            self.acc >> (self.nbits - k)
+        } else {
+            self.acc << (k - self.nbits)
+        };
+        (v & mask) as usize
+    }
+
+    /// Take one bit; the caller ensures `nbits > 0`.
+    #[inline]
+    fn take_bit(&mut self) -> bool {
+        self.nbits -= 1;
+        (self.acc >> self.nbits) & 1 == 1
     }
 
     /// Stream bytes touched so far (a partly read byte counts).
     fn bytes_used(&self) -> u64 {
-        let unread = (self.len - self.byte_pos) as u64;
-        self.consumed - unread + u64::from(self.bit_pos > 0)
+        self.pulled - u64::from(self.nbits / 8)
     }
+}
+
+/// One decoder table slot: the node reached after reading `bits` bits of a
+/// `TABLE_BITS`-bit prefix (a leaf, or an internal node for codes longer
+/// than the table).
+#[derive(Clone, Copy)]
+struct Slot {
+    node: u32,
+    bits: u8,
+}
+
+/// For every `TABLE_BITS`-bit prefix, walk the tree as far as the prefix (or
+/// the first leaf) goes. A single-leaf root maps every prefix to itself with
+/// its 1-bit code.
+fn build_table(nodes: &[Node], root: usize) -> Vec<Slot> {
+    (0..1usize << TABLE_BITS)
+        .map(|prefix| {
+            if let Node::Leaf(_) = nodes[root] {
+                return Slot {
+                    node: root as u32,
+                    bits: 1,
+                };
+            }
+            let mut node = root;
+            let mut used = 0;
+            while let Node::Internal(left, right) = nodes[node] {
+                if used == TABLE_BITS {
+                    break;
+                }
+                let bit = (prefix >> (TABLE_BITS - 1 - used)) & 1;
+                node = if bit == 1 { right } else { left };
+                used += 1;
+            }
+            Slot {
+                node: node as u32,
+                bits: used as u8,
+            }
+        })
+        .collect()
 }
 
 /// Compress `input` into `output` in the `.huf` format, in two passes over the
@@ -308,6 +388,23 @@ impl<R: Read> BitReader<R> {
 /// The input is read from its current position to EOF. If it changes between
 /// the two passes the call fails instead of writing a corrupt stream.
 pub fn compress_stream<R: Read + Seek, W: Write>(input: &mut R, output: W) -> io::Result<Stats> {
+    compress_stream_inner(input, output, &|| false)
+}
+
+/// Compress a stream while periodically observing a cooperative cancel flag.
+pub fn compress_stream_cancellable<R: Read + Seek, W: Write>(
+    input: &mut R,
+    output: W,
+    cancelled: &AtomicBool,
+) -> io::Result<Stats> {
+    compress_stream_inner(input, output, &|| cancelled.load(AtomicOrdering::Relaxed))
+}
+
+fn compress_stream_inner<R: Read + Seek, W: Write>(
+    input: &mut R,
+    output: W,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Stats> {
     let start = input.stream_position()?;
 
     // Pass 1: count byte frequencies (saturating so a >u32::MAX run can't
@@ -315,6 +412,12 @@ pub fn compress_stream<R: Read + Seek, W: Write>(input: &mut R, output: W) -> io
     let mut counts = [0u32; 256];
     let mut len: u64 = 0;
     for_each_chunk(input, |chunk| {
+        if cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "operation cancelled",
+            ));
+        }
         len += chunk.len() as u64;
         for &b in chunk {
             counts[b as usize] = counts[b as usize].saturating_add(1);
@@ -353,15 +456,22 @@ pub fn compress_stream<R: Read + Seek, W: Write>(input: &mut R, output: W) -> io
     };
     let mut seen: u64 = 0;
     for_each_chunk(input, |chunk| {
+        if cancelled() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "operation cancelled",
+            ));
+        }
         seen += chunk.len() as u64;
         if seen > len {
             return Err(changed());
         }
         for &b in chunk {
-            let code = codes[b as usize].as_ref().ok_or_else(changed)?;
-            for &bit in code {
-                writer.write_bit(bit)?;
+            let code = codes[b as usize];
+            if code.len == 0 {
+                return Err(changed());
             }
+            writer.put(code)?;
         }
         Ok(())
     })?;
@@ -393,6 +503,25 @@ fn read_field<R: Read>(r: &mut R, buf: &mut [u8], what: &str) -> Result<()> {
 /// Errors on a missing/incorrect magic or a truncated/corrupt stream; output
 /// already written before the error is left to the caller to discard.
 pub fn decompress_stream<R: Read, W: Write>(mut input: R, output: W) -> Result<Stats> {
+    decompress_stream_inner(&mut input, output, &|| false)
+}
+
+/// Decompress a stream while periodically observing a cooperative cancel flag.
+pub fn decompress_stream_cancellable<R: Read, W: Write>(
+    mut input: R,
+    output: W,
+    cancelled: &AtomicBool,
+) -> Result<Stats> {
+    decompress_stream_inner(&mut input, output, &|| {
+        cancelled.load(AtomicOrdering::Relaxed)
+    })
+}
+
+fn decompress_stream_inner<R: Read, W: Write>(
+    input: &mut R,
+    output: W,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Stats> {
     let mut magic = [0u8; 4];
     match input.read_exact(&mut magic) {
         Ok(()) if &magic == MAGIC => {}
@@ -404,21 +533,37 @@ pub fn decompress_stream<R: Read, W: Write>(mut input: R, output: W) -> Result<S
     }
 
     let mut b8 = [0u8; 8];
-    read_field(&mut input, &mut b8, "header (length)")?;
+    read_field(input, &mut b8, "header (length)")?;
     let orig_len = u64::from_le_bytes(b8);
     let mut b2 = [0u8; 2];
-    read_field(&mut input, &mut b2, "header (symbol count)")?;
+    read_field(input, &mut b2, "header (symbol count)")?;
     let num_symbols = u16::from_le_bytes(b2) as usize;
     if num_symbols > 256 {
         bail!("corrupt HUF1: {num_symbols} symbols (at most 256)");
     }
 
     let mut symbols: Vec<(u8, u32)> = Vec::with_capacity(num_symbols);
+    let mut seen = [false; 256];
     let mut entry = [0u8; 5];
     for _ in 0..num_symbols {
-        read_field(&mut input, &mut entry, "symbol table")?;
+        read_field(input, &mut entry, "symbol table")?;
+        let byte = entry[0];
         let freq = u32::from_le_bytes(entry[1..].try_into().unwrap());
-        symbols.push((entry[0], freq));
+        if freq == 0 {
+            bail!("corrupt HUF1: symbol frequency must be non-zero");
+        }
+        if seen[byte as usize] {
+            bail!("corrupt HUF1: duplicate symbol in table");
+        }
+        seen[byte as usize] = true;
+        symbols.push((byte, freq));
+    }
+    if (orig_len == 0) != symbols.is_empty() {
+        bail!("corrupt HUF1: empty input and symbol table disagree");
+    }
+    let stored_total: u64 = symbols.iter().map(|(_, freq)| u64::from(*freq)).sum();
+    if stored_total > orig_len {
+        bail!("corrupt HUF1: symbol frequencies exceed original length");
     }
     let header_len = 14 + 5 * num_symbols as u64;
 
@@ -434,28 +579,61 @@ pub fn decompress_stream<R: Read, W: Write>(mut input: R, output: W) -> Result<S
     let (nodes, root) = build_tree(&symbols);
     let root = root.context("corrupt HUF1: non-zero length but no symbols")?;
 
-    // Walk the tree bit by bit, emitting a byte at each leaf, until exactly
-    // `orig_len` bytes are out. A single-leaf tree (one-symbol alphabet) costs
-    // one bit per byte too, so a header claiming more bytes than the stream
-    // holds always runs out of bits instead of writing forever.
+    // Decode up to 12 bits at once. Short Huffman codes finish in one table
+    // lookup; longer ones continue walking from the internal node at depth 12.
+    // A one-symbol tree consumes one bit per output byte, so a corrupt length
+    // can never make the decoder write indefinitely.
     let mut reader = BitReader::new(input);
+    let table = build_table(&nodes, root);
     let ended = || anyhow::anyhow!("corrupt HUF1: code stream ended before all bytes decoded");
     let mut written: u64 = 0;
+    let mut out_buf = Vec::with_capacity(CHUNK);
     while written < orig_len {
-        let mut cursor = root;
-        let byte = loop {
-            let bit = reader.read_bit()?.ok_or_else(ended)?;
-            if let Node::Internal(left, right) = &nodes[cursor] {
-                cursor = if bit { *right } else { *left };
+        if cancelled() {
+            bail!("operation cancelled");
+        }
+        reader.refill()?;
+        let (mut cursor, byte) = if reader.nbits >= TABLE_BITS {
+            let slot = table[reader.peek(TABLE_BITS)];
+            for _ in 0..slot.bits {
+                reader.take_bit();
             }
-            // A single-leaf root stays put: its one bit is the whole code.
-            if let Node::Leaf(byte) = &nodes[cursor] {
-                break *byte;
+            let cursor = slot.node as usize;
+            match nodes[cursor] {
+                Node::Leaf(byte) => (root, Some(byte)),
+                Node::Internal(_, _) => (cursor, None),
+            }
+        } else {
+            (root, None)
+        };
+
+        let byte = if let Some(byte) = byte {
+            byte
+        } else {
+            loop {
+                if reader.nbits == 0 {
+                    reader.refill()?;
+                    if reader.nbits == 0 {
+                        return Err(ended());
+                    }
+                }
+                let bit = reader.take_bit();
+                if let Node::Internal(left, right) = nodes[cursor] {
+                    cursor = if bit { right } else { left };
+                }
+                if let Node::Leaf(byte) = nodes[cursor] {
+                    break byte;
+                }
             }
         };
-        out.write_all(&[byte])?;
+        out_buf.push(byte);
         written += 1;
+        if out_buf.len() == CHUNK {
+            out.write_all(&out_buf)?;
+            out_buf.clear();
+        }
     }
+    out.write_all(&out_buf)?;
     out.flush()?;
 
     Ok(Stats {
@@ -598,6 +776,37 @@ mod tests {
     }
 
     #[test]
+    fn decompress_rejects_invalid_symbol_tables() {
+        fn header(original: u64, symbols: &[(u8, u32)]) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(MAGIC);
+            bytes.extend_from_slice(&original.to_le_bytes());
+            bytes.extend_from_slice(&(symbols.len() as u16).to_le_bytes());
+            for (byte, freq) in symbols {
+                bytes.push(*byte);
+                bytes.extend_from_slice(&freq.to_le_bytes());
+            }
+            bytes
+        }
+        assert!(
+            decompress(&header(0, &[(b'a', 1)])).is_err(),
+            "empty stream with symbols"
+        );
+        assert!(
+            decompress(&header(1, &[(b'a', 0)])).is_err(),
+            "zero frequency"
+        );
+        assert!(
+            decompress(&header(2, &[(b'a', 1), (b'a', 1)])).is_err(),
+            "duplicate symbol"
+        );
+        assert!(
+            decompress(&header(1, &[(b'a', 2)])).is_err(),
+            "frequency exceeds length"
+        );
+    }
+
+    #[test]
     fn stream_round_trip_matches_in_memory_and_reports_sizes() {
         // Larger than one I/O chunk so buffer refills are exercised.
         let mut data = lcg_bytes(5, CHUNK * 3 + 17);
@@ -617,6 +826,16 @@ mod tests {
         assert_eq!(stats.output_bytes, data.len() as u64);
         assert!(stats.input_bytes <= with_tail.len() as u64);
         assert!(stats.input_bytes >= packed.len() as u64 - 1);
+    }
+
+    #[test]
+    fn large_stream_round_trip() {
+        let data = lcg_bytes(0x00D3_C0DE, 8 * 1024 * 1024 + 123);
+        let mut packed = Vec::new();
+        compress_stream(&mut io::Cursor::new(&data), &mut packed).unwrap();
+        let mut restored = Vec::new();
+        decompress_stream(&packed[..], &mut restored).unwrap();
+        assert_eq!(restored, data);
     }
 
     #[test]

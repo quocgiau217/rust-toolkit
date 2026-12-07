@@ -57,6 +57,14 @@ struct Args {
     /// Include hidden files and directories.
     #[arg(long = "hidden")]
     hidden: bool,
+
+    /// Include files matching this glob (repeatable, e.g. `--glob "**/*.rs"`).
+    #[arg(long = "glob")]
+    globs: Vec<String>,
+
+    /// Exclude files matching this glob (repeatable, e.g. `--exclude "target/**"`).
+    #[arg(long = "exclude")]
+    excludes: Vec<String>,
 }
 
 fn main() {
@@ -90,6 +98,11 @@ fn run(args: &Args) -> common::Result<i32> {
     let mut had_error = false;
 
     for file in &files {
+        match minigrep::matches_file_filters(file, &args.globs, &args.excludes) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => return Err(e),
+        }
         match print_file(file, &re, args, show_line_number, colorize, &mut out) {
             Ok(found) => any_match |= found,
             Err(e) => {

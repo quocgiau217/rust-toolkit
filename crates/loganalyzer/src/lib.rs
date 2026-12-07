@@ -10,6 +10,7 @@ pub mod topk;
 
 use std::collections::HashMap;
 use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 
@@ -163,8 +164,31 @@ impl Analyzer {
     /// non-UTF-8 bytes (e.g. in user-agents), and one bad byte must not abort the
     /// analysis of a large file. Such a line is still parsed with replacement chars.
     pub fn feed<R: BufRead>(&mut self, mut reader: R) -> std::io::Result<()> {
+        self.feed_inner(&mut reader, &|| false)
+    }
+
+    /// Feed a source while checking a cooperative cancellation flag per line.
+    pub fn feed_cancellable<R: BufRead>(
+        &mut self,
+        mut reader: R,
+        cancelled: &AtomicBool,
+    ) -> std::io::Result<()> {
+        self.feed_inner(&mut reader, &|| cancelled.load(Ordering::Relaxed))
+    }
+
+    fn feed_inner<R: BufRead>(
+        &mut self,
+        reader: &mut R,
+        cancelled: &dyn Fn() -> bool,
+    ) -> std::io::Result<()> {
         let mut buf: Vec<u8> = Vec::new();
         loop {
+            if cancelled() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "operation cancelled",
+                ));
+            }
             buf.clear();
             if reader.read_until(b'\n', &mut buf)? == 0 {
                 break;

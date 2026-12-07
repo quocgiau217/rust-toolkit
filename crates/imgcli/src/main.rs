@@ -2,7 +2,7 @@
 //! the `imgcli` library).
 //!
 //! Loads each input image, applies an ordered pipeline of operations
-//! (`resize` → `crop` → `grayscale` → `brightness`, see [`imgcli::apply`]), and
+//! (`resize` → `crop` → color adjustments → rotation/flip → `sharpen`, see [`imgcli::apply`]), and
 //! writes the result to an output directory (or alongside the source with an
 //! `_out` suffix). Files are processed in parallel; a corrupt/unreadable file
 //! logs an error but does not abort the rest of the batch.
@@ -28,7 +28,7 @@ const SUPPORTED_EXTS: [&str; 6] = ["png", "jpg", "jpeg", "bmp", "gif", "webp"];
 /// Suffix added to the file stem when writing next to the source.
 const OUT_SUFFIX: &str = "_out";
 
-/// Batch image processing: resize/crop/grayscale/brightness over files or dirs.
+/// Batch image processing: resize/crop/color/orientation/sharpen over files or dirs.
 #[derive(Parser, Debug)]
 #[command(name = "imgcli", version, about)]
 struct Args {
@@ -59,6 +59,38 @@ struct Args {
     #[arg(long = "brightness")]
     brightness: Option<i32>,
 
+    /// Contrast adjustment from -100 to 100.
+    #[arg(long = "contrast", value_parser = clap::value_parser!(i32).range(-100..=100))]
+    contrast: Option<i32>,
+
+    /// Rotate clockwise by 90, 180, or 270 degrees.
+    #[arg(long = "rotate", value_parser = parse_rotation)]
+    rotate: Option<u16>,
+
+    /// Flip horizontally.
+    #[arg(long = "flip-horizontal")]
+    flip_horizontal: bool,
+
+    /// Flip vertically.
+    #[arg(long = "flip-vertical")]
+    flip_vertical: bool,
+
+    /// Apply a mild unsharp mask to clarify edges.
+    #[arg(long = "sharpen")]
+    sharpen: bool,
+
+    /// Reduce mild sensor/compression noise.
+    #[arg(long = "denoise")]
+    denoise: bool,
+
+    /// Correct color cast with an automatic gray-world white balance.
+    #[arg(long = "white-balance")]
+    white_balance: bool,
+
+    /// Keep the stored pixel orientation instead of applying JPEG EXIF orientation.
+    #[arg(long = "no-auto-orient")]
+    no_auto_orient: bool,
+
     /// Recurse into input directories.
     #[arg(long = "recursive")]
     recursive: bool,
@@ -67,6 +99,13 @@ struct Args {
     /// directories is kept inside it.
     #[arg(short = 'o', long = "out")]
     out: Option<PathBuf>,
+}
+
+fn parse_rotation(value: &str) -> Result<u16, String> {
+    match value.parse::<u16>() {
+        Ok(degrees @ (90 | 180 | 270)) => Ok(degrees),
+        _ => Err("rotation must be one of 90, 180, or 270 degrees".into()),
+    }
 }
 
 /// One image to process: where it is read from and where it is written.
@@ -173,9 +212,16 @@ fn dedupe_outputs(jobs: Vec<Job>) -> (Vec<Job>, Vec<(PathBuf, String)>) {
 }
 
 /// Load, transform, and save a single image.
-fn process_one(job: &Job, ops: &Ops) -> common::Result<()> {
-    let img =
-        image::open(&job.src).with_context(|| format!("failed to open {}", job.src.display()))?;
+fn process_one(job: &Job, ops: &Ops, auto_orient: bool) -> common::Result<()> {
+    let bytes =
+        std::fs::read(&job.src).with_context(|| format!("failed to read {}", job.src.display()))?;
+    let img = image::load_from_memory(&bytes)
+        .with_context(|| format!("failed to decode {}", job.src.display()))?;
+    let img = if auto_orient {
+        imgcli::apply_exif_orientation(img, imgcli::jpeg_exif_orientation(&bytes).unwrap_or(1))
+    } else {
+        img
+    };
     let img = imgcli::apply(img, ops);
 
     if let Some(parent) = job.dst.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -201,6 +247,13 @@ fn main() -> common::Result<()> {
         crop: args.crop.as_deref().map(parse_crop).transpose()?,
         grayscale: args.grayscale,
         brightness: args.brightness,
+        contrast: args.contrast,
+        rotate: args.rotate,
+        flip_horizontal: args.flip_horizontal,
+        flip_vertical: args.flip_vertical,
+        sharpen: args.sharpen,
+        denoise: args.denoise,
+        white_balance: args.white_balance,
     };
     let out_dir = args.out.as_deref().map(common::normalize_separators);
 
@@ -223,7 +276,7 @@ fn main() -> common::Result<()> {
     // one failure never aborts the batch.
     let results: Vec<(&Job, common::Result<()>)> = jobs
         .par_iter()
-        .map(|job| (job, process_one(job, &ops)))
+        .map(|job| (job, process_one(job, &ops, !args.no_auto_orient)))
         .collect();
 
     let mut ok = 0usize;
@@ -274,6 +327,15 @@ mod tests {
     fn touch(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"not really an image").unwrap();
+    }
+
+    #[test]
+    fn rotation_flag_accepts_only_quarter_turns() {
+        for degrees in [90, 180, 270] {
+            assert_eq!(parse_rotation(&degrees.to_string()).unwrap(), degrees);
+        }
+        assert!(parse_rotation("45").is_err());
+        assert!(parse_rotation("sideways").is_err());
     }
 
     #[test]

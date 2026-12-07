@@ -297,6 +297,7 @@ mod tests {
     async fn send(req: Request<Body>) -> (StatusCode, serde_json::Value) {
         let app = app(AppState {
             pool: mem_pool().await,
+            index: std::sync::Arc::new(crate::indexer::IndexService::default()),
         });
         let resp = app.oneshot(req).await.unwrap();
         let status = resp.status();
@@ -338,7 +339,10 @@ mod tests {
     async fn put_stores_trimmed_title() {
         let pool = mem_pool().await;
         let t = db_create_task(&pool, "orig").await.unwrap();
-        let app = app(AppState { pool });
+        let app = app(AppState {
+            pool,
+            index: std::sync::Arc::new(crate::indexer::IndexService::default()),
+        });
         let req = Request::put(format!("/tasks/{}", t.id))
             .header("content-type", "application/json")
             .body(Body::from(r#"{"title":"  padded  "}"#))
